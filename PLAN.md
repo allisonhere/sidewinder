@@ -309,7 +309,10 @@ changes stored atomically, a damaged profile file left untouched).
 
 First run on the keyboard (`sidewinderctl apply static --colour 00aaff --brightness 65`): the command exited 0, status showed it applied, and you confirmed the keyboard turned solid blue. Not checked until you say so, because each needs the real keyboard:
 1. Frames (`direct`, painted keys, underglow, the vertical rainbow) reach the
-   board while it is in a firmware mode. The Node rainbow worked this way, but
+   board while it is in a firmware mode. **Verified for one `direct` frame:** the
+   server started on demand, saw the keyboard, and the board turned orange (you
+   called it a light orange). Painted keys, underglow and the streamed rainbow
+   are not tried yet. The Node rainbow worked this way, but
    it is the first thing to try; if the board needs Direct mode set first, the
    backend gets one extra command.
 2. ~~The SDK parsing of a real controller reply~~ Verified: `status` found the keyboard through the live OpenRGB server.
