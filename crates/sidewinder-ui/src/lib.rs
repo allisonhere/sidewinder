@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Native egui front end for sidewinder.
+
+mod app;
+pub mod model;
+pub mod preview;
+pub mod screens;
+pub mod theme;
+pub mod widgets;
+
+pub use app::App;

@@ -239,7 +239,7 @@ Each phase ends with something you can see. Hardware lighting commands are sent
 |---|---|---|---|
 | 0 | Licence decision, name, repo, check script (`fmt`, `clippy`, `test`) | Workspace builds, **done** | No |
 | 1 | `sidewinder-core` + device definition for the V4 Pro 75% + layout geometry | Loader + 12 tests, layout rendered to SVG, **done** | No (read-only SDK query) |
-| 2 | **Design spec + egui mock screens** (static data, fake device) | Screens you can click through; your critique round | No |
+| 2 | **Design spec + egui mock screens** (static data, fake device) | **In progress.** Shell + Lighting screen, `DESIGN.md`, 9 behaviour tests, review renders. Matrix, Lightbar, Profiles, Device screens remain. Awaiting your critique. | No |
 | 3 | Engine: port the 8 working effects, safety clamp, shared preview | Live preview matches effect math; unit tests for clamp rules | No |
 | 4 | Backend (OpenRGB SDK) + `sidewinderd` + socket + `sidewinderctl` + profile store | Daemon replaces `server.mjs` behind the same safety rules | Only on your ask |
 | 5 | UI wired to daemon; parity checklist; Omarchy menu + Noctalia switch to `sidewinderctl` | Daily-driver candidate | Only on your ask |
@@ -278,7 +278,7 @@ still cheap to change.
 | Licence tangle | Resolved: GPL-2.0-or-later (section 2). Keep SPDX headers on every file. |
 | Scope creep from "more keyboards and effects" | Extensibility is limited to data files + the effect trait in v1; no scripting host yet. |
 
-## 11. Decisions made and open questions
+## 11. Decisions made
 
 Decided (2026-12-01):
 
@@ -286,7 +286,12 @@ Decided (2026-12-01):
 2. Appearance: **dark and light from day one**, following the Omarchy theme by
    default, with a user-selectable accent that overrides the theme accent (6.2).
 3. Name: **sidewinder**.
+4. Agent skills installed globally (`~/.agents/skills/`): `egui`, `egui-ui-design`,
+   `egui-kittest`, `egui-review`, from `gregorycarnegie/egui-agent-skills` at commit
+   `82b3295`. They target egui 0.36, whose API differs from what models usually
+   write (`App::ui`, `Panel`, `Frame::NONE`), so check `Cargo.lock` against 0.36 at
+   the start of phase 2.
 
-Still open:
+egui is pinned to **0.36** (not the newer 0.38) so the installed skills' API tables are accurate; revisit when 0.36 is behind by more than one release.
 
-1. Install the egui skills listed in 6.3? (I would read each one first.)
+No open questions.

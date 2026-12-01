@@ -1,0 +1,21 @@
+[package]
+name = "sidewinder-ui"
+description = "Native egui front end for sidewinder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+eframe = "0.36"
+egui = "0.36"
+serde = { version = "1.0.229", features = ["derive"] }
+sidewinder-core = { path = "../sidewinder-core" }
+sidewinder-devices = { path = "../sidewinder-devices" }
+toml = "1.2.3"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.36", features = ["eframe", "snapshot", "wgpu"] }

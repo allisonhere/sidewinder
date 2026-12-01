@@ -9,6 +9,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+mod color;
+
+pub use color::{ParseRgbError, Rgb};
+
 /// How a device is connected. A model can appear on several USB ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

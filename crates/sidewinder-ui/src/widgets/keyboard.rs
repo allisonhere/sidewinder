@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+use egui::{
+    Align2, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
+    WidgetInfo, WidgetType,
+};
+use sidewinder_core::{DeviceDef, KeyRect, Rgb, Side};
+
+use crate::theme::oklab::{contrast, mix};
+use crate::theme::tokens::{size, space};
+use crate::theme::{color, palette};
+
+/// What to draw on the keyboard.
+pub struct KeyboardPreview<'a> {
+    /// The keyboard model.
+    pub device: &'a DeviceDef,
+    /// Colour of each key.
+    pub key_colour: &'a dyn Fn(&KeyRect<'_>) -> Rgb,
+    /// Colour of each underglow LED.
+    pub underglow_colour: &'a dyn Fn(Side, u8) -> Rgb,
+    /// 0..1. Dims lit keys so the preview shows the chosen brightness.
+    pub brightness: f32,
+    /// Spoken description of the preview.
+    pub description: String,
+}
+
+const MAX_UNIT: f32 = 44.0;
+const STRIP_HEIGHT: f32 = 6.0;
+/// Smallest legend size worth drawing.
+const MIN_LEGEND: f32 = 8.0;
+
+/// Draw the keyboard as the device definition lays it out. Keys sit on a grid
+/// of whole pixels so edges stay crisp.
+pub fn keyboard_preview(ui: &mut Ui, preview: &KeyboardPreview<'_>) -> Response {
+    let p = palette(ui.ctx());
+    let (extent_w, extent_h) = preview.device.layout_extent();
+    let unit = (ui.available_width() / extent_w)
+        .min(MAX_UNIT)
+        .floor()
+        .max(8.0);
+    let gap = (unit * 0.08).max(2.0);
+    let strips_height = space::LG + STRIP_HEIGHT + space::XS + 16.0;
+    let total = Vec2::new(extent_w * unit, extent_h * unit + strips_height);
+    let (area, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), total.y), Sense::hover());
+    response
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, preview.description.clone()));
+    let origin = Pos2::new((area.center().x - total.x / 2.0).round(), area.top());
+
+    let cap = if p.dark {
+        mix(p.raised, p.bg, 0.5)
+    } else {
+        p.hover
+    };
+    let lit_share = 0.30 + 0.70 * preview.brightness.clamp(0.0, 1.0);
+    let legend = FontId::proportional((unit * 0.3).clamp(11.0, size::SUBTITLE - 2.0));
+    let pointer = response.hover_pos();
+    let mut hovered_name: Option<String> = None;
+    let painter = ui.painter();
+    let radius = CornerRadius::same((unit * 0.14).round().clamp(3.0, 8.0) as u8);
+
+    for rect in preview.device.key_rects() {
+        let frame = Rect::from_min_size(
+            origin + Vec2::new(rect.x * unit, rect.y * unit),
+            Vec2::new(rect.w * unit, unit),
+        )
+        .shrink(gap / 2.0);
+        let led = (preview.key_colour)(&rect);
+        let fill = mix(cap, led, lit_share);
+        if lit_share > 0.6 {
+            // A faint halo: backlit keys bleed light into the gaps.
+            let halo = color(led).gamma_multiply(0.12 * lit_share);
+            painter.rect_filled(frame.expand(gap * 0.6), radius, halo);
+        }
+        painter.rect_filled(frame, radius, color(fill));
+        painter.rect_stroke(
+            frame,
+            radius,
+            Stroke::new(1.0, color(mix(fill, Rgb::BLACK, 0.28))),
+            StrokeKind::Inside,
+        );
+        let ink = if contrast(Rgb::WHITE, fill) >= contrast(Rgb::new(0x10, 0x12, 0x16), fill) {
+            Rgb::WHITE
+        } else {
+            Rgb::new(0x10, 0x12, 0x16)
+        };
+        // Shrink a legend that does not fit; drop it below a readable size (the
+        // tooltip still names the key).
+        let galley = painter.layout_no_wrap(rect.key.label.clone(), legend.clone(), color(ink));
+        let room = frame.width() - 4.0;
+        let fit = (room / galley.size().x).min(1.0);
+        if legend.size * fit >= MIN_LEGEND {
+            let font = FontId::proportional(legend.size * fit);
+            painter.text(
+                frame.center(),
+                Align2::CENTER_CENTER,
+                &rect.key.label,
+                font,
+                color(ink),
+            );
+        }
+        if pointer.is_some_and(|at| frame.contains(at)) {
+            painter.rect_stroke(
+                frame,
+                radius,
+                Stroke::new(2.0, color(p.focus)),
+                StrokeKind::Outside,
+            );
+            hovered_name = Some(key_name(&rect.key.openrgb));
+        }
+    }
+
+    // Underglow: real LEDs, but their physical placement is unknown, so each
+    // strip is drawn as a schematic row in index order.
+    let strip_y = origin.y + extent_h * unit + space::LG;
+    let segment = (unit * 0.7).floor();
+    let caption = FontId::proportional(size::CAPTION);
+    for side in [Side::Left, Side::Right] {
+        let mut indices: Vec<u8> = preview
+            .device
+            .underglow
+            .iter()
+            .filter(|led| led.side == side)
+            .map(|led| led.index)
+            .collect();
+        indices.sort_unstable();
+        let width = indices.len() as f32 * (segment + 4.0) - 4.0;
+        let left = match side {
+            Side::Left => origin.x,
+            Side::Right => origin.x + total.x - width,
+        };
+        for (n, index) in indices.iter().enumerate() {
+            let seg = Rect::from_min_size(
+                Pos2::new(left + n as f32 * (segment + 4.0), strip_y),
+                Vec2::new(segment, STRIP_HEIGHT),
+            );
+            let fill = mix(cap, (preview.underglow_colour)(side, *index), lit_share);
+            painter.rect_filled(seg, CornerRadius::same(3), color(fill));
+        }
+        let (anchor, align) = match side {
+            Side::Left => (
+                Pos2::new(left, strip_y + STRIP_HEIGHT + space::XS),
+                Align2::LEFT_TOP,
+            ),
+            Side::Right => (
+                Pos2::new(left + width, strip_y + STRIP_HEIGHT + space::XS),
+                Align2::RIGHT_TOP,
+            ),
+        };
+        let label = if side == Side::Left {
+            "Left underglow"
+        } else {
+            "Right underglow"
+        };
+        painter.text(anchor, align, label, caption.clone(), color(p.text_muted));
+    }
+
+    match hovered_name {
+        Some(name) => response.on_hover_text(name),
+        None => response,
+    }
+}
+
+/// `Key: Left Shift` -> `Left Shift`.
+fn key_name(openrgb: &str) -> String {
+    openrgb.strip_prefix("Key: ").unwrap_or(openrgb).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_name;
+
+    #[test]
+    fn key_names_drop_the_openrgb_prefix() {
+        assert_eq!(key_name("Key: Left Shift"), "Left Shift");
+        assert_eq!(key_name("Left Underglow 0"), "Left Underglow 0");
+    }
+}
