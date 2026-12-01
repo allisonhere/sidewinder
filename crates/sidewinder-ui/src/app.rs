@@ -10,8 +10,9 @@ use egui::{
 };
 use sidewinder_core::{DeviceDef, Rgb, Transport};
 
-use crate::model::{LightingState, info};
-use crate::screens::{lighting, placeholder};
+use crate::model::{Document, LightingState, info};
+use crate::screens::profiles::ProfilesState;
+use crate::screens::{device, lightbar, lighting, matrix, profiles};
 use crate::theme::tokens::{size, space};
 use crate::theme::{
     self, AccentChoice, Appearance, ManualMode, Palette, ThemeInput, ThemeSource, color, omarchy,
@@ -35,16 +36,22 @@ const ACCENT_PRESETS: [Rgb; 6] = [
 /// How long "Applied" stays in the status line.
 const APPLIED_FLASH: Duration = Duration::from_secs(4);
 
+/// A screen of the app, in navigation order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub enum Screen {
+    /// Effect, colours and brightness.
     Lighting,
+    /// Per-key colours.
     Matrix,
+    /// Underglow colours.
     Lightbar,
+    /// Saved profiles.
     Profiles,
+    /// Connection and safety facts.
     Device,
 }
 
-impl Tab {
+impl Screen {
     const ALL: [Self; 5] = [
         Self::Lighting,
         Self::Matrix,
@@ -62,16 +69,6 @@ impl Tab {
             Self::Device => "Device",
         }
     }
-
-    fn purpose(self) -> &'static str {
-        match self {
-            Self::Lighting => "",
-            Self::Matrix => "Paint individual keys and regions.",
-            Self::Lightbar => "Choose colours for the underglow LEDs.",
-            Self::Profiles => "Save, load and rename lighting profiles.",
-            Self::Device => "Connection, battery and safety status.",
-        }
-    }
 }
 
 /// The theme choice as one radio group: the two sources and two manual modes
@@ -86,15 +83,16 @@ enum ThemeChoice {
 /// The application.
 pub struct App {
     device: &'static DeviceDef,
-    tab: Tab,
+    screen: Screen,
     appearance: Appearance,
     custom_accent: Rgb,
     omarchy: Option<ThemeInput>,
     omarchy_name: Option<String>,
     palette: Palette,
     was_focused: bool,
-    draft: LightingState,
-    applied: LightingState,
+    draft: Document,
+    applied: Document,
+    profiles: ProfilesState,
     applied_at: Option<f64>,
     overflows: bool,
 }
@@ -113,15 +111,16 @@ impl App {
         theme::apply(ctx, &palette);
         Self {
             device,
-            tab: Tab::Lighting,
+            screen: Screen::Lighting,
             appearance,
             custom_accent: ACCENT_PRESETS[1],
             omarchy,
             omarchy_name: omarchy::current_theme_name(),
             palette,
             was_focused: true,
-            draft: LightingState::default(),
-            applied: LightingState::default(),
+            draft: Document::default(),
+            applied: Document::default(),
+            profiles: ProfilesState::default(),
             applied_at: None,
             overflows: false,
         }
@@ -146,12 +145,28 @@ impl App {
     /// The lighting settings being edited.
     #[must_use]
     pub fn draft(&self) -> &LightingState {
+        &self.draft.lighting
+    }
+
+    /// The whole draft: lighting, matrix and lightbar.
+    #[must_use]
+    pub fn document(&self) -> &Document {
         &self.draft
+    }
+
+    /// Mutable access to the whole draft, for tests.
+    pub fn document_mut(&mut self) -> &mut Document {
+        &mut self.draft
+    }
+
+    /// Switch to a screen.
+    pub fn open(&mut self, screen: Screen) {
+        self.screen = screen;
     }
 
     /// Mutable access, for tests that set up a state.
     pub fn draft_mut(&mut self) -> &mut LightingState {
-        &mut self.draft
+        &mut self.draft.lighting
     }
 
     /// Whether the current screen is taller than the window and scrolls.
@@ -169,7 +184,7 @@ impl App {
     /// The settings last applied.
     #[must_use]
     pub fn applied(&self) -> &LightingState {
-        &self.applied
+        &self.applied.lighting
     }
 
     /// Regenerate and apply the palette if the inputs changed.
@@ -182,7 +197,7 @@ impl App {
     }
 
     fn apply_lighting(&mut self, ctx: &Context) {
-        self.applied = self.draft;
+        self.applied = self.draft.clone();
         self.applied_at = Some(ctx.input(|input| input.time));
     }
 
@@ -210,9 +225,9 @@ impl App {
             );
         });
         ui.add_space(space::LG);
-        for tab in Tab::ALL {
-            if nav_item(ui, tab.label(), self.tab == tab).clicked() {
-                self.tab = tab;
+        for screen in Screen::ALL {
+            if nav_item(ui, screen.label(), self.screen == screen).clicked() {
+                self.screen = screen;
             }
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -327,7 +342,7 @@ impl App {
             |ui| {
                 let hint = format!(
                     "{}  ({})",
-                    info(self.draft.effect).name,
+                    info(self.draft.lighting.effect).name,
                     shortcut_hint(ui.ctx(), &APPLY)
                 );
                 if primary_button(ui, "Apply to keyboard")
@@ -338,7 +353,7 @@ impl App {
                 }
                 let revert = ui.add_enabled(self.pending(), Button::new("Revert"));
                 if revert.on_disabled_hover_text("Nothing to revert").clicked() {
-                    self.draft = self.applied;
+                    self.draft = self.applied.clone();
                 }
             },
         );
@@ -395,11 +410,24 @@ impl eframe::App for App {
                     .fill(color(p.bg))
                     .inner_margin(Margin::symmetric(space::LG as i8, 0)),
             )
-            .show(ui, |ui| match self.tab {
-                Tab::Lighting => {
-                    self.overflows = lighting::show(ui, self.device, &mut self.draft);
+            .show(ui, |ui| {
+                let outcome = match self.screen {
+                    Screen::Lighting => lighting::show(ui, self.device, &mut self.draft),
+                    Screen::Matrix => matrix::show(ui, self.device, &mut self.draft),
+                    Screen::Lightbar => lightbar::show(ui, self.device, &mut self.draft),
+                    Screen::Profiles => profiles::show(
+                        ui,
+                        &mut self.profiles,
+                        &mut self.draft,
+                        &self.applied,
+                        self.device,
+                    ),
+                    Screen::Device => device::show(ui, self.device),
+                };
+                self.overflows = outcome.overflows;
+                if outcome.apply {
+                    self.apply_lighting(ui.ctx());
                 }
-                other => placeholder::show(ui, other.label(), other.purpose()),
             });
     }
 }

@@ -5,16 +5,17 @@
 use egui::{Align, Layout, RichText, TextStyle, Ui, Vec2};
 use sidewinder_core::DeviceDef;
 
+use super::Outcome;
 use crate::model::{
-    COLOUR_PRESETS, Colours, Direction, EFFECTS, EffectId, EffectKind, LightingState,
+    COLOUR_PRESETS, Colours, Direction, Document, EFFECTS, EffectId, EffectKind, LightingState,
     MIN_BRIGHTNESS, info,
 };
-use crate::preview::{card_stops, key_colour, underglow_colour};
+use crate::preview::card_stops;
 use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette};
 use crate::widgets::{
-    ChipTone, KeyboardPreview, card, chip, colour_field, effect_card, keyboard_preview,
-    section_label, segmented, slider,
+    ChipTone, card, chip, colour_field, document_preview, effect_card, section_label, segmented,
+    slider,
 };
 
 const CONTENT_MAX_WIDTH: f32 = 1240.0;
@@ -35,7 +36,7 @@ const ROOMY_FROM: f32 = 800.0;
 /// Draw the screen, editing `state`. Returns true when the content is taller
 /// than the window, so the page scrolls. The layout is meant to fit without
 /// scrolling at common desktop sizes (1280x720 and up).
-pub fn show(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState) -> bool {
+pub fn show(ui: &mut Ui, device: &DeviceDef, doc: &mut Document) -> Outcome {
     let viewport_height = ui.available_height();
     let output = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -50,12 +51,15 @@ pub fn show(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState) -> bool 
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.set_width(width);
-                        content(ui, device, state, viewport_height);
+                        content(ui, device, doc, viewport_height);
                     },
                 );
             });
         });
-    output.content_size.y > output.inner_rect.height() + 0.5
+    Outcome {
+        overflows: output.content_size.y > output.inner_rect.height() + 0.5,
+        apply: false,
+    }
 }
 
 /// Lay out `add` in a column of exactly `width`.
@@ -66,7 +70,7 @@ fn column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn content(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState, viewport_height: f32) {
+fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height: f32) {
     let p = palette(ui.ctx());
     ui.add_space(space::LG);
     ui.label(
@@ -85,51 +89,38 @@ fn content(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState, viewport_
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             column(ui, left, |ui| {
-                preview(ui, device, state, unit);
+                preview(ui, device, doc, unit);
                 ui.add_space(gap);
-                effects(ui, state, roomy);
+                effects(ui, &mut doc.lighting, roomy);
             });
-            column(ui, INSPECTOR_WIDTH, |ui| inspector(ui, state, roomy));
+            column(ui, INSPECTOR_WIDTH, |ui| {
+                inspector(ui, &mut doc.lighting, roomy)
+            });
         });
     } else {
-        preview(ui, device, state, unit);
+        preview(ui, device, doc, unit);
         ui.add_space(gap);
         if available >= TWO_COLUMN_FROM {
             let left = available - NARROW_INSPECTOR_WIDTH - gap;
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                column(ui, left, |ui| effects(ui, state, roomy));
-                column(ui, NARROW_INSPECTOR_WIDTH, |ui| inspector(ui, state, roomy));
+                column(ui, left, |ui| effects(ui, &mut doc.lighting, roomy));
+                column(ui, NARROW_INSPECTOR_WIDTH, |ui| {
+                    inspector(ui, &mut doc.lighting, roomy)
+                });
             });
         } else {
-            effects(ui, state, roomy);
+            effects(ui, &mut doc.lighting, roomy);
             ui.add_space(gap);
-            inspector(ui, state, roomy);
+            inspector(ui, &mut doc.lighting, roomy);
         }
     }
     ui.add_space(space::XL);
 }
 
-fn preview(ui: &mut Ui, device: &DeviceDef, state: &LightingState, max_unit: f32) {
+fn preview(ui: &mut Ui, device: &DeviceDef, doc: &Document, max_unit: f32) {
     card(ui, |ui| {
-        let snapshot = *state;
-        let width = device.layout_extent().0;
-        let preview = KeyboardPreview {
-            device,
-            key_colour: &|rect| {
-                let x = (rect.x + rect.w / 2.0) / width;
-                key_colour(&snapshot, rect.row, rect.key.col, x, &rect.key.label)
-            },
-            underglow_colour: &|side, index| underglow_colour(&snapshot, side, index),
-            brightness: f32::from(state.brightness) / 100.0,
-            description: format!(
-                "Keyboard preview: {}, {}% brightness",
-                info(state.effect).name,
-                state.brightness
-            ),
-            max_unit,
-        };
-        keyboard_preview(ui, &preview);
+        document_preview(ui, device, doc, max_unit);
     });
 }
 

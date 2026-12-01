@@ -5,6 +5,9 @@ use egui::{
 };
 use sidewinder_core::{DeviceDef, KeyRect, Rgb, Side};
 
+use crate::model::{Document, EffectId, info};
+use crate::preview::{key_colour, underglow_colour};
+
 use crate::theme::oklab::{contrast, mix};
 use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette};
@@ -164,6 +167,49 @@ pub fn keyboard_preview(ui: &mut Ui, preview: &KeyboardPreview<'_>) -> Response 
 /// `Key: Left Shift` -> `Left Shift`.
 fn key_name(openrgb: &str) -> String {
     openrgb.strip_prefix("Key: ").unwrap_or(openrgb).to_owned()
+}
+
+/// Draw a whole document as the keyboard would show it: the effect's colours,
+/// the painted keys for "Custom keys", and custom underglow where the effect
+/// allows it. Used by the Lighting screen and anywhere a document is shown
+/// (profiles, for example).
+pub fn document_preview(
+    ui: &mut Ui,
+    device: &DeviceDef,
+    doc: &Document,
+    max_unit: f32,
+) -> Response {
+    let state = doc.lighting;
+    let width = device.layout_extent().0;
+    let preview = KeyboardPreview {
+        device,
+        key_colour: &|rect| {
+            if state.effect == EffectId::Direct {
+                return doc.matrix.colour(rect.row, rect.key.col);
+            }
+            let x = (rect.x + rect.w / 2.0) / width;
+            key_colour(&state, rect.row, rect.key.col, x, &rect.key.label)
+        },
+        underglow_colour: &|side, index| {
+            if state.effect.combines_with_lightbar() {
+                if let Some(&custom) = doc.lightbar.custom.get(&(side, index)) {
+                    return custom;
+                }
+                if state.effect == EffectId::Direct {
+                    return doc.matrix.base;
+                }
+            }
+            underglow_colour(&state, side, index)
+        },
+        brightness: f32::from(state.brightness) / 100.0,
+        description: format!(
+            "Keyboard preview: {}, {}% brightness",
+            info(state.effect).name,
+            state.brightness
+        ),
+        max_unit,
+    };
+    keyboard_preview(ui, &preview)
 }
 
 #[cfg(test)]

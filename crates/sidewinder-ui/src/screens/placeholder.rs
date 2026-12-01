@@ -7,7 +7,7 @@ use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette};
 
 /// Say what this screen will do and that it is not built yet.
-pub fn show(ui: &mut Ui, title: &str, purpose: &str) {
+pub fn show(ui: &mut Ui, title: &str, purpose: &str) -> super::Outcome {
     let p = palette(ui.ctx());
     ui.with_layout(Layout::top_down(Align::Center), |ui| {
         ui.add_space(ui.available_height() * 0.28);
@@ -29,4 +29,5 @@ pub fn show(ui: &mut Ui, title: &str, purpose: &str) {
                 .color(color(p.text_muted)),
         );
     });
+    super::Outcome::default()
 }

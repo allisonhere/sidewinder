@@ -16,7 +16,7 @@ pub use button::{primary_button, shortcut_hint};
 pub use card::{ChipTone, card, chip, section_label};
 pub use colour::colour_field;
 pub use effect_card::effect_card;
-pub use keyboard::{KeyboardPreview, keyboard_preview};
+pub use keyboard::{KeyboardPreview, document_preview, keyboard_preview};
 pub use nav::nav_item;
 pub use segmented::segmented;
 pub use slider::slider;

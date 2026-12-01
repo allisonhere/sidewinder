@@ -3,7 +3,9 @@
 //! effect catalogue mirrors the effects that work today, and nothing is sent
 //! to a keyboard.
 
-use sidewinder_core::Rgb;
+use std::collections::BTreeMap;
+
+use sidewinder_core::{Rgb, Side};
 
 /// Lowest brightness the keyboard accepts. Below this the keys are hard to
 /// see, which the project treats as a serious regression.
@@ -28,6 +30,16 @@ pub enum EffectId {
     VerticalRainbow,
     /// Per-key colours painted by hand.
     Direct,
+}
+
+impl EffectId {
+    /// Whether the Lightbar screen's colours can be sent together with this
+    /// effect. Firmware effects run the whole board, so only a steady colour or
+    /// per-key colours (both plain per-LED data) can carry custom underglow.
+    #[must_use]
+    pub fn combines_with_lightbar(self) -> bool {
+        matches!(self, Self::Static | Self::Direct)
+    }
 }
 
 /// Where an effect runs.
@@ -192,6 +204,53 @@ impl Default for LightingState {
             direction: Direction::Right,
         }
     }
+}
+
+/// Per-key colours painted on the Matrix screen. A key that was not painted
+/// takes `base`, so a board can never end up all black by leaving keys alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatrixState {
+    /// Colour of every key that has not been painted.
+    pub base: Rgb,
+    /// Painted keys, by matrix `(row, col)`.
+    pub painted: BTreeMap<(u8, u8), Rgb>,
+}
+
+impl Default for MatrixState {
+    fn default() -> Self {
+        Self {
+            base: Rgb::new(0x00, 0xaa, 0xff),
+            painted: BTreeMap::new(),
+        }
+    }
+}
+
+impl MatrixState {
+    /// The colour of the key at a matrix cell.
+    #[must_use]
+    pub fn colour(&self, row: u8, col: u8) -> Rgb {
+        self.painted.get(&(row, col)).copied().unwrap_or(self.base)
+    }
+}
+
+/// Underglow colours chosen on the Lightbar screen. An LED that is not listed
+/// follows the effect.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LightbarState {
+    /// Custom colour per LED, by strip and index.
+    pub custom: BTreeMap<(Side, u8), Rgb>,
+}
+
+/// Everything that is applied to the keyboard together, and what a profile
+/// stores.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Document {
+    /// Effect, colours, brightness, speed, direction.
+    pub lighting: LightingState,
+    /// Per-key colours for the "Custom keys" effect.
+    pub matrix: MatrixState,
+    /// Underglow colours.
+    pub lightbar: LightbarState,
 }
 
 /// Colours offered as one-click choices.
