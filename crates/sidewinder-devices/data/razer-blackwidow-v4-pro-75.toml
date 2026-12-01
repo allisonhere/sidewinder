@@ -1,0 +1,180 @@
+# Razer BlackWidow V4 Pro 75% (wired 1532:02B3, wireless 1532:02B4).
+#
+# Provenance
+#   matrix / LED names / gap cells: read from a live OpenRGB SDK server on this
+#   hardware (2026-12-01), 6 x 18 = 108 cells, fixture in tests/fixtures/.
+#   key widths: standard ANSI 75% key units. PROVISIONAL, not yet measured
+#   against the physical board. Every row sums to 16u, which matches.
+#   Electrical row == physical row here: Delete, Page Up, Page Down and Insert
+#   form one right-hand column (rows 1-4). The old React UI grouped them one
+#   row higher, which was wrong.
+#   underglow: names/cells from the matrix; physical placement is schematic.
+
+id = "razer-blackwidow-v4-pro-75"
+name = "Razer BlackWidow V4 Pro 75%"
+vendor = "razer"
+driver = "razer-extended-matrix"
+layout_status = "provisional"
+
+usb = [
+  { vid = 0x1532, pid = 0x02B3, transport = "wired" },
+  { vid = 0x1532, pid = 0x02B4, transport = "wireless" },
+]
+
+hw_effects = ["static", "breathing", "spectrum", "wave", "reactive", "starlight"]
+
+# Home-screen image, confirmed from Synapse captures (see razer-oled docs).
+displays = [
+  { id = "oled", width = 232, height = 64, bpp = 4 },
+]
+
+underglow = [
+  { side = "left", index = 0, row = 0, col = 0, openrgb = "Left Underglow 0" },
+  { side = "left", index = 1, row = 0, col = 14, openrgb = "Left Underglow 1" },
+  { side = "left", index = 2, row = 1, col = 0, openrgb = "Left Underglow 2" },
+  { side = "left", index = 3, row = 2, col = 0, openrgb = "Left Underglow 3" },
+  { side = "left", index = 4, row = 3, col = 0, openrgb = "Left Underglow 4" },
+  { side = "left", index = 5, row = 0, col = 15, openrgb = "Left Underglow 5" },
+  { side = "left", index = 6, row = 4, col = 0, openrgb = "Left Underglow 6" },
+  { side = "left", index = 7, row = 5, col = 0, openrgb = "Left Underglow 7" },
+  { side = "left", index = 8, row = 0, col = 16, openrgb = "Left Underglow 8" },
+  { side = "right", index = 0, row = 0, col = 17, openrgb = "Right Underglow 0" },
+  { side = "right", index = 1, row = 5, col = 5, openrgb = "Right Underglow 1" },
+  { side = "right", index = 2, row = 1, col = 17, openrgb = "Right Underglow 2" },
+  { side = "right", index = 3, row = 2, col = 17, openrgb = "Right Underglow 3" },
+  { side = "right", index = 4, row = 3, col = 17, openrgb = "Right Underglow 4" },
+  { side = "right", index = 5, row = 5, col = 6, openrgb = "Right Underglow 5" },
+  { side = "right", index = 6, row = 4, col = 17, openrgb = "Right Underglow 6" },
+  { side = "right", index = 7, row = 5, col = 17, openrgb = "Right Underglow 7" },
+  { side = "right", index = 8, row = 5, col = 8, openrgb = "Right Underglow 8" },
+]
+
+[matrix]
+rows = 6
+cols = 18
+
+# Raw speed bytes: LOWER = FASTER on this firmware. Reactive/Starlight ranges are
+# confirmed against OpenRazer; wave is a placeholder pending edge tests.
+[speed.wave]
+fastest = 0x10
+slowest = 0xF0
+provisional = true
+
+[speed.reactive]
+fastest = 1
+slowest = 4
+
+[speed.starlight]
+fastest = 1
+slowest = 3
+
+# Row 0
+[[rows]]
+keys = [
+  { label = "Esc", col = 1, w = 1, openrgb = "Key: Escape" },
+  { label = "F1", col = 2, w = 1, openrgb = "Key: F1" },
+  { label = "F2", col = 3, w = 1, openrgb = "Key: F2" },
+  { label = "F3", col = 4, w = 1, openrgb = "Key: F3" },
+  { label = "F4", col = 5, w = 1, openrgb = "Key: F4" },
+  { label = "F5", col = 6, w = 1, openrgb = "Key: F5" },
+  { label = "F6", col = 7, w = 1, openrgb = "Key: F6" },
+  { label = "F7", col = 8, w = 1, openrgb = "Key: F7" },
+  { label = "F8", col = 9, w = 1, openrgb = "Key: F8" },
+  { label = "F9", col = 10, w = 1, openrgb = "Key: F9" },
+  { label = "F10", col = 11, w = 1, openrgb = "Key: F10" },
+  { label = "F11", col = 12, w = 1, openrgb = "Key: F11" },
+  { label = "F12", col = 13, w = 1, openrgb = "Key: F12" },
+]
+
+# Row 1
+[[rows]]
+keys = [
+  { label = "`", col = 1, w = 1, openrgb = "Key: `" },
+  { label = "1", col = 2, w = 1, openrgb = "Key: 1" },
+  { label = "2", col = 3, w = 1, openrgb = "Key: 2" },
+  { label = "3", col = 4, w = 1, openrgb = "Key: 3" },
+  { label = "4", col = 5, w = 1, openrgb = "Key: 4" },
+  { label = "5", col = 6, w = 1, openrgb = "Key: 5" },
+  { label = "6", col = 7, w = 1, openrgb = "Key: 6" },
+  { label = "7", col = 8, w = 1, openrgb = "Key: 7" },
+  { label = "8", col = 9, w = 1, openrgb = "Key: 8" },
+  { label = "9", col = 10, w = 1, openrgb = "Key: 9" },
+  { label = "0", col = 11, w = 1, openrgb = "Key: 0" },
+  { label = "-", col = 12, w = 1, openrgb = "Key: -" },
+  { label = "=", col = 13, w = 1, openrgb = "Key: =" },
+  { label = "Bksp", col = 15, w = 2, openrgb = "Key: Backspace" },
+  { label = "Del", col = 16, w = 1, openrgb = "Key: Delete" },
+]
+
+# Row 2
+[[rows]]
+keys = [
+  { label = "Tab", col = 1, w = 1.5, openrgb = "Key: Tab" },
+  { label = "Q", col = 2, w = 1, openrgb = "Key: Q" },
+  { label = "W", col = 3, w = 1, openrgb = "Key: W" },
+  { label = "E", col = 4, w = 1, openrgb = "Key: E" },
+  { label = "R", col = 5, w = 1, openrgb = "Key: R" },
+  { label = "T", col = 6, w = 1, openrgb = "Key: T" },
+  { label = "Y", col = 7, w = 1, openrgb = "Key: Y" },
+  { label = "U", col = 8, w = 1, openrgb = "Key: U" },
+  { label = "I", col = 9, w = 1, openrgb = "Key: I" },
+  { label = "O", col = 10, w = 1, openrgb = "Key: O" },
+  { label = "P", col = 11, w = 1, openrgb = "Key: P" },
+  { label = "[", col = 12, w = 1, openrgb = "Key: [" },
+  { label = "]", col = 13, w = 1, openrgb = "Key: ]" },
+  { label = "\\", col = 14, w = 1.5, openrgb = "Key: \\ (ANSI)" },
+  { label = "PgUp", col = 16, w = 1, openrgb = "Key: Page Up" },
+]
+
+# Row 3
+[[rows]]
+keys = [
+  { label = "Caps", col = 1, w = 1.75, openrgb = "Key: Caps Lock" },
+  { label = "A", col = 2, w = 1, openrgb = "Key: A" },
+  { label = "S", col = 3, w = 1, openrgb = "Key: S" },
+  { label = "D", col = 4, w = 1, openrgb = "Key: D" },
+  { label = "F", col = 5, w = 1, openrgb = "Key: F" },
+  { label = "G", col = 6, w = 1, openrgb = "Key: G" },
+  { label = "H", col = 7, w = 1, openrgb = "Key: H" },
+  { label = "J", col = 8, w = 1, openrgb = "Key: J" },
+  { label = "K", col = 9, w = 1, openrgb = "Key: K" },
+  { label = "L", col = 10, w = 1, openrgb = "Key: L" },
+  { label = ";", col = 11, w = 1, openrgb = "Key: ;" },
+  { label = "'", col = 12, w = 1, openrgb = "Key: '" },
+  { label = "Enter", col = 14, w = 2.25, openrgb = "Key: Enter" },
+  { label = "PgDn", col = 16, w = 1, openrgb = "Key: Page Down" },
+]
+
+# Row 4
+[[rows]]
+keys = [
+  { label = "Shift", col = 1, w = 2.25, openrgb = "Key: Left Shift" },
+  { label = "Z", col = 3, w = 1, openrgb = "Key: Z" },
+  { label = "X", col = 4, w = 1, openrgb = "Key: X" },
+  { label = "C", col = 5, w = 1, openrgb = "Key: C" },
+  { label = "V", col = 6, w = 1, openrgb = "Key: V" },
+  { label = "B", col = 7, w = 1, openrgb = "Key: B" },
+  { label = "N", col = 8, w = 1, openrgb = "Key: N" },
+  { label = "M", col = 9, w = 1, openrgb = "Key: M" },
+  { label = ",", col = 10, w = 1, openrgb = "Key: ," },
+  { label = ".", col = 11, w = 1, openrgb = "Key: ." },
+  { label = "/", col = 12, w = 1, openrgb = "Key: /" },
+  { label = "Shift", col = 14, w = 1.75, openrgb = "Key: Right Shift" },
+  { label = "Up", col = 15, w = 1, openrgb = "Key: Up Arrow" },
+  { label = "Ins", col = 16, w = 1, openrgb = "Key: Insert" },
+]
+
+# Row 5
+[[rows]]
+keys = [
+  { label = "Ctrl", col = 1, w = 1.25, openrgb = "Key: Left Control" },
+  { label = "Win", col = 2, w = 1.25, openrgb = "Key: Left Windows" },
+  { label = "Alt", col = 3, w = 1.25, openrgb = "Key: Left Alt" },
+  { label = "Space", col = 7, w = 6.25, openrgb = "Key: Space" },
+  { label = "Alt", col = 11, w = 1, openrgb = "Key: Right Alt" },
+  { label = "Fn", col = 12, w = 1, openrgb = "Key: Right Fn" },
+  { label = "Ctrl", col = 13, w = 1, openrgb = "Key: Right Control" },
+  { label = "Left", col = 14, w = 1, openrgb = "Key: Left Arrow" },
+  { label = "Down", col = 15, w = 1, openrgb = "Key: Down Arrow" },
+  { label = "Right", col = 16, w = 1, openrgb = "Key: Right Arrow" },
+]

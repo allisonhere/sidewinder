@@ -1,0 +1,18 @@
+[package]
+name = "sidewinder-devices"
+description = "Built-in device definitions for sidewinder and their TOML loader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sidewinder-core = { path = "../sidewinder-core" }
+thiserror = "2.0.21"
+toml = "1.2.3"
+
+[dev-dependencies]
+serde_json = "1.0.154"
+
+[lints]
+workspace = true

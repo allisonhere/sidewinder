@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#![allow(missing_docs)]
+
+use sidewinder_core::{DefError, Side, Transport};
+use sidewinder_devices::{BUILTIN_SOURCES, LoadError, builtin, find_by_usb, parse};
+
+const V4_PRO_75: &str = include_str!("../data/razer-blackwidow-v4-pro-75.toml");
+
+#[test]
+fn every_builtin_definition_loads() {
+    for text in BUILTIN_SOURCES {
+        parse(text).expect("built-in definition must be valid");
+    }
+    assert!(!builtin().is_empty());
+}
+
+#[test]
+fn v4_pro_75_matrix_matches_the_live_openrgb_dump() {
+    // Fixture: names read from a running OpenRGB SDK server on the real
+    // keyboard. Gap cells are empty strings. Order is the wire-protocol order.
+    let expected: Vec<String> =
+        serde_json::from_str(include_str!("fixtures/blackwidow-v4-pro-75-sdk-leds.json")).unwrap();
+    let def = parse(V4_PRO_75).unwrap();
+    let table: Vec<&str> = def
+        .led_table()
+        .into_iter()
+        .map(|cell| cell.unwrap_or(""))
+        .collect();
+    assert_eq!(table.len(), 108);
+    assert_eq!(table, expected);
+}
+
+#[test]
+fn v4_pro_75_has_nine_underglow_leds_per_side() {
+    let def = parse(V4_PRO_75).unwrap();
+    for side in [Side::Left, Side::Right] {
+        let mut indices: Vec<u8> = def
+            .underglow
+            .iter()
+            .filter(|led| led.side == side)
+            .map(|led| led.index)
+            .collect();
+        indices.sort_unstable();
+        assert_eq!(indices, (0..9).collect::<Vec<u8>>(), "{side:?}");
+    }
+}
+
+#[test]
+fn v4_pro_75_rows_span_the_standard_75_percent_width() {
+    let def = parse(V4_PRO_75).unwrap();
+    let widths: Vec<f32> = def
+        .rows
+        .iter()
+        .map(|row| row.keys.iter().map(|key| key.w).sum())
+        .collect();
+    // Row 0 stops at F12; the top-right area is not keys. Rows 1..=5 are 16u.
+    assert_eq!(widths[0], 13.0);
+    for (row, width) in widths.iter().enumerate().skip(1) {
+        assert_eq!(*width, 16.0, "row {row}");
+    }
+    assert_eq!(def.layout_extent(), (16.0, 6.0));
+}
+
+#[test]
+fn right_hand_column_is_one_physical_column() {
+    // Delete, Page Up, Page Down and Insert share a matrix column and the same
+    // x, in rows 1..=4. (The old React UI had them one row too high.)
+    let def = parse(V4_PRO_75).unwrap();
+    let column: Vec<(u8, f32)> = def
+        .key_rects()
+        .filter(|rect| matches!(rect.key.label.as_str(), "Del" | "PgUp" | "PgDn" | "Ins"))
+        .map(|rect| (rect.row, rect.x))
+        .collect();
+    assert_eq!(column, vec![(1, 15.0), (2, 15.0), (3, 15.0), (4, 15.0)]);
+}
+
+#[test]
+fn both_usb_ids_resolve_to_the_same_model() {
+    let (wired, wired_id) = find_by_usb(0x1532, 0x02B3).unwrap();
+    let (wireless, wireless_id) = find_by_usb(0x1532, 0x02B4).unwrap();
+    assert_eq!(wired.id, wireless.id);
+    assert_eq!(wired_id.transport, Transport::Wired);
+    assert_eq!(wireless_id.transport, Transport::Wireless);
+    assert!(find_by_usb(0x1532, 0x0001).is_none());
+}
+
+#[test]
+fn oled_display_is_recorded_for_later() {
+    let def = parse(V4_PRO_75).unwrap();
+    let oled = def.displays.iter().find(|d| d.id == "oled").unwrap();
+    assert_eq!((oled.width, oled.height, oled.bpp), (232, 64, 4));
+}
+
+fn with_replaced(from: &str, to: &str) -> String {
+    assert!(
+        V4_PRO_75.contains(from),
+        "test needs `{from}` to exist in the definition"
+    );
+    V4_PRO_75.replacen(from, to, 1)
+}
+
+fn invalid(text: &str) -> DefError {
+    match parse(text) {
+        Err(LoadError::Invalid { source, .. }) => source,
+        other => panic!("expected an Invalid error, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_two_leds_in_one_cell() {
+    // Move F1 onto Escape's cell.
+    let text = with_replaced(r#"{ label = "F1", col = 2,"#, r#"{ label = "F1", col = 1,"#);
+    assert!(matches!(
+        invalid(&text),
+        DefError::CellCollision { row: 0, col: 1, .. }
+    ));
+}
+
+#[test]
+fn rejects_a_key_outside_the_matrix() {
+    let text = with_replaced(
+        r#"{ label = "F1", col = 2,"#,
+        r#"{ label = "F1", col = 18,"#,
+    );
+    assert!(matches!(
+        invalid(&text),
+        DefError::OutOfMatrix {
+            row: 0,
+            col: 18,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn rejects_a_repeated_led_name() {
+    let text = with_replaced(r#"openrgb = "Key: F2""#, r#"openrgb = "Key: F1""#);
+    assert_eq!(invalid(&text), DefError::DuplicateLed("Key: F1".into()));
+}
+
+#[test]
+fn rejects_a_row_count_that_disagrees_with_the_matrix() {
+    let text = with_replaced("rows = 6\ncols = 18", "rows = 7\ncols = 18");
+    assert_eq!(
+        invalid(&text),
+        DefError::RowCount {
+            expected: 7,
+            found: 6
+        }
+    );
+}
+
+#[test]
+fn rejects_unknown_fields() {
+    let text = with_replaced(
+        r#"vendor = "razer""#,
+        "vendor = \"razer\"\ncolour = \"red\"",
+    );
+    assert!(matches!(parse(&text), Err(LoadError::Parse(_))));
+}
