@@ -1,0 +1,19 @@
+[package]
+name = "sidewinder-backend"
+description = "Talks to the keyboard through OpenRGB: firmware effect commands and streamed LED frames"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sidewinder-core = { path = "../sidewinder-core" }
+sidewinder-engine = { path = "../sidewinder-engine" }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+sidewinder-devices = { path = "../sidewinder-devices" }
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "sidewinder-profiles"
+description = "Profile collection and its on-disk store for sidewinder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sidewinder-core = { version = "0.1.0", path = "../sidewinder-core" }
+sidewinder-engine = { version = "0.1.0", path = "../sidewinder-engine" }
+sidewinder-ipc = { version = "0.1.0", path = "../sidewinder-ipc" }
+thiserror = "2.0.21"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

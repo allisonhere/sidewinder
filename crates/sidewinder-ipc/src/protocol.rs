@@ -8,6 +8,10 @@ use crate::wire::{OverridesWire, SettingsWire};
 /// Protocol version. Bumped on an incompatible change.
 pub const VERSION: u32 = 1;
 
+/// Longest request or response line, in bytes. A longer line is a protocol
+/// error, so one bad peer cannot make the daemon buffer without limit.
+pub const MAX_LINE: usize = 256 * 1024;
+
 /// Where the daemon listens: `$XDG_RUNTIME_DIR/sidewinder.sock`, falling back to
 /// `/tmp/sidewinder-<uid>.sock` when there is no runtime directory.
 #[must_use]
@@ -83,6 +87,8 @@ pub enum ErrorCode {
     Backend,
     /// No such profile.
     NotFound,
+    /// A profile file could not be read or written.
+    Storage,
 }
 
 /// What the daemon knows about the keyboard.

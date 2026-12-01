@@ -6,10 +6,13 @@
 //! The same shapes are stored in profile files, so a profile is readable and
 //! editable by hand.
 
+mod client;
 mod protocol;
 mod wire;
 
+pub use client::request;
 pub use protocol::{
-    DeviceStatus, ErrorCode, ProfileWire, Request, Response, StatusWire, VERSION, socket_path,
+    DeviceStatus, ErrorCode, MAX_LINE, ProfileWire, Request, Response, StatusWire, VERSION,
+    socket_path,
 };
 pub use wire::{OverridesWire, SettingsWire, WireError};

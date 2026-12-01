@@ -241,7 +241,7 @@ Each phase ends with something you can see. Hardware lighting commands are sent
 | 1 | `sidewinder-core` + device definition for the V4 Pro 75% + layout geometry | Loader + 12 tests, layout rendered to SVG, **done** | No (read-only SDK query) |
 | 2 | **Design spec + egui mock screens** (static data, fake device) | **Built, awaiting your critique.** Shell and all five screens on mock data, `DESIGN.md`, ~118 tests, review renders. | No |
 | 3 | Engine: port the 8 working effects, safety clamp, shared preview | **Done.** `sidewinder-engine`: 8 effects with typed parameter specs, `compose()` with per-LED overrides, safety rules; the UI preview and inspector now run on it, animated. | No |
-| 4 | Backend (OpenRGB SDK) + `sidewinderd` + socket + `sidewinderctl` + profile store | Daemon replaces `server.mjs` behind the same safety rules | Only on your ask |
+| 4 | Backend (OpenRGB SDK) + `sidewinderd` + socket + `sidewinderctl` + profile store | **4a done, not yet run on the keyboard:** `sidewinder-ipc`, `sidewinder-backend` (OpenRGB CLI for firmware effects, SDK for frames, recording and dry-run backends), `sidewinder-profiles` (versioned store, legacy import), `sidewinderd`, `sidewinderctl`; all tested against fakes. **4b open:** supervise `openrgb --server`, re-detect after USB re-enumeration or resume, first run on the real keyboard. | Only on your ask |
 | 5 | UI wired to daemon; parity checklist; Omarchy menu + Noctalia switch to `sidewinderctl` | Daily-driver candidate | Only on your ask |
 | 6 | `razer-hid` direct backend, effect by effect, each verified by you on the keyboard | OpenRGB becomes optional | Yes, each step agreed |
 | 7 | OLED integration (section 7) | OLED tab | Yes |
@@ -295,3 +295,25 @@ Decided (2026-12-01):
 egui is pinned to **0.36** (not the newer 0.38) so the installed skills' API tables are accurate; revisit when 0.36 is behind by more than one release.
 
 No open questions.
+
+
+## Phase 4a: what is checked and what is not
+
+Checked by tests, with no hardware: the wire format and protocol; the argument
+list for every firmware effect (same as the Node server's); the OpenRGB SDK
+packets byte for byte against a fake server, including refusing a frame whose
+cell count differs from the controller's LED count; the daemon's rules (no
+lighting at start, safety refusals before anything is sent, one command per
+apply, a stream stopped by the next apply, a failed stream reported, profile
+changes stored atomically, a damaged profile file left untouched).
+
+Not checked until you say so, because each needs the real keyboard:
+1. Frames (`direct`, painted keys, underglow, the vertical rainbow) reach the
+   board while it is in a firmware mode. The Node rainbow worked this way, but
+   it is the first thing to try; if the board needs Direct mode set first, the
+   backend gets one extra command.
+2. The SDK parsing of a real controller reply (written from the Node client).
+3. Wave direction is not sent (the Node server never did).
+
+`sidewinderd --backend dry-run` runs the whole daemon with no backend, printing
+what it would send. Use it to try `sidewinderctl` or the UI first.

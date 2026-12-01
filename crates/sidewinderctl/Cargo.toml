@@ -1,0 +1,16 @@
+[package]
+name = "sidewinderctl"
+description = "Command-line client for the sidewinder daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+serde_json = "1.0.154"
+sidewinder-engine = { path = "../sidewinder-engine" }
+sidewinder-ipc = { path = "../sidewinder-ipc" }
+
+[lints]
+workspace = true
