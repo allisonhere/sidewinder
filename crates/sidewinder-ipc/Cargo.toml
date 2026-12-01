@@ -1,0 +1,17 @@
+[package]
+name = "sidewinder-ipc"
+description = "Wire format and protocol shared by the sidewinder daemon, CLI and UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sidewinder-core = { path = "../sidewinder-core" }
+sidewinder-engine = { path = "../sidewinder-engine" }
+thiserror = "2.0.21"
+
+[lints]
+workspace = true

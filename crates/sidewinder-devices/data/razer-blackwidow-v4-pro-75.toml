@@ -14,6 +14,7 @@ id = "razer-blackwidow-v4-pro-75"
 name = "Razer BlackWidow V4 Pro 75%"
 vendor = "razer"
 driver = "razer-extended-matrix"
+openrgb_name = "Blackwidow V4 Pro 75%"
 layout_status = "provisional"
 
 usb = [

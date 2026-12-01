@@ -166,6 +166,10 @@ pub struct DeviceDef {
     pub vendor: String,
     /// Protocol driver that talks to this model.
     pub driver: String,
+    /// Substring of the name OpenRGB reports for this model (case-insensitive),
+    /// used to find the device through the OpenRGB backend.
+    #[serde(default)]
+    pub openrgb_name: Option<String>,
     /// Whether the key geometry has been measured.
     pub layout_status: LayoutStatus,
     /// USB ids this model enumerates as.
