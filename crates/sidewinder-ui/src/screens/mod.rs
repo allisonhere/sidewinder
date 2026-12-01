@@ -8,6 +8,42 @@ pub mod matrix;
 pub mod placeholder;
 pub mod profiles;
 
+use egui::{Align, Layout, ScrollArea, Ui, Vec2};
+
+/// Widest the page content grows; wider windows centre it.
+pub const CONTENT_MAX_WIDTH: f32 = 1240.0;
+
+/// The frame every screen draws into: a vertical scroll area (a fallback, not
+/// the plan) around content centred at most [`CONTENT_MAX_WIDTH`] wide.
+/// `content` receives the viewport height, so a screen can choose a roomier
+/// layout when the window is tall. The returned [`Outcome`] reports whether the
+/// page actually scrolls.
+pub fn page(ui: &mut Ui, content: impl FnOnce(&mut Ui, f32)) -> Outcome {
+    let viewport_height = ui.available_height();
+    let output = ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let available = ui.available_width();
+            let width = available.min(CONTENT_MAX_WIDTH);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(((available - width) / 2.0).max(0.0));
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width, 0.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(width);
+                        content(ui, viewport_height);
+                    },
+                );
+            });
+        });
+    Outcome {
+        overflows: output.content_size.y > output.inner_rect.height() + 0.5,
+        apply: false,
+    }
+}
+
 /// What a screen reports back to the shell after drawing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Outcome {

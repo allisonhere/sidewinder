@@ -5,7 +5,7 @@
 use egui::{Align, Layout, RichText, TextStyle, Ui, Vec2};
 use sidewinder_core::DeviceDef;
 
-use super::Outcome;
+use super::{Outcome, page};
 use crate::model::{
     COLOUR_PRESETS, Colours, Direction, Document, EFFECTS, EffectId, EffectKind, LightingState,
     MIN_BRIGHTNESS, info,
@@ -18,7 +18,6 @@ use crate::widgets::{
     slider,
 };
 
-const CONTENT_MAX_WIDTH: f32 = 1240.0;
 /// From this content width the inspector sits in its own column beside the
 /// preview and effects, so every control is visible without scrolling.
 const WIDE_FROM: f32 = 900.0;
@@ -37,29 +36,9 @@ const ROOMY_FROM: f32 = 800.0;
 /// than the window, so the page scrolls. The layout is meant to fit without
 /// scrolling at common desktop sizes (1280x720 and up).
 pub fn show(ui: &mut Ui, device: &DeviceDef, doc: &mut Document) -> Outcome {
-    let viewport_height = ui.available_height();
-    let output = egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let available = ui.available_width();
-            let width = available.min(CONTENT_MAX_WIDTH);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(((available - width) / 2.0).max(0.0));
-                ui.allocate_ui_with_layout(
-                    Vec2::new(width, 0.0),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_width(width);
-                        content(ui, device, doc, viewport_height);
-                    },
-                );
-            });
-        });
-    Outcome {
-        overflows: output.content_size.y > output.inner_rect.height() + 0.5,
-        apply: false,
-    }
+    page(ui, |ui, viewport_height| {
+        content(ui, device, doc, viewport_height)
+    })
 }
 
 /// Lay out `add` in a column of exactly `width`.

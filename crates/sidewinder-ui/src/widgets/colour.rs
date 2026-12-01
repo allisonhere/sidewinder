@@ -22,6 +22,19 @@ pub fn colour_field(
     value: &mut Rgb,
     presets: &[Rgb],
 ) -> bool {
+    colour_field_named(ui, id_salt, "", value, presets)
+}
+
+/// [`colour_field`] for a screen with more than one colour choice: each swatch
+/// is announced as `"<name> <hex>"` (for example "Paint colour #ff375f") so
+/// assistive technology can tell the groups apart.
+pub fn colour_field_named(
+    ui: &mut Ui,
+    id_salt: impl Hash + Debug,
+    name: &str,
+    value: &mut Rgb,
+    presets: &[Rgb],
+) -> bool {
     ui.push_id(id_salt, |ui| {
         let p = palette(ui.ctx());
         let mut changed = false;
@@ -35,7 +48,11 @@ pub fn colour_field(
                         WidgetType::RadioButton,
                         ui.is_enabled(),
                         selected,
-                        preset.to_string(),
+                        if name.is_empty() {
+                            preset.to_string()
+                        } else {
+                            format!("{name} {preset}")
+                        },
                     )
                 });
                 if response.clicked() {

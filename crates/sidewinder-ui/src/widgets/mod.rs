@@ -8,15 +8,20 @@ mod card;
 mod colour;
 mod effect_card;
 mod keyboard;
+mod list_row;
 mod nav;
 mod segmented;
 mod slider;
 
 pub use button::{primary_button, shortcut_hint};
 pub use card::{ChipTone, card, chip, section_label};
-pub use colour::colour_field;
+pub use colour::{colour_field, colour_field_named};
 pub use effect_card::effect_card;
-pub use keyboard::{KeyboardPreview, document_preview, keyboard_preview};
+pub use keyboard::{
+    CanvasGeometry, CanvasOptions, HoveredKey, KeyboardOutput, KeyboardPreview, document_preview,
+    keyboard_canvas, keyboard_preview,
+};
+pub use list_row::{LIST_ROW_HEIGHT, list_row, status_tag};
 pub use nav::nav_item;
 pub use segmented::segmented;
 pub use slider::slider;

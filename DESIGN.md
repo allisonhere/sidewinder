@@ -1,7 +1,7 @@
 # Sidewinder design spec (phase 2, first pass)
 
-What is built: the app shell and the Lighting screen, on mock data. Nothing is
-sent to a keyboard. Source of truth for every value below is
+What is built: the app shell and all five screens (Lighting, Keyboard matrix,
+Lightbar, Profiles, Device), on mock data. Nothing is sent to a keyboard. Source of truth for every value below is
 `crates/sidewinder-ui/src/theme/` and `widgets/`; this file explains the intent.
 
 Review images: `cargo test -p sidewinder-ui --test render -- --ignored --nocapture`
@@ -124,9 +124,52 @@ settings".
 - At 1280x1024 the lower quarter of the page is empty. Leave it, or fill it (a larger keyboard, or a summary strip)?
 - Which effects need a richer control than a colour and two sliders?
 
+## The other screens
+
+All fit without scrolling at the six sizes (a test per screen) and have an
+ignored render test that writes review PNGs (`matrix_render`, `lightbar_render`,
+`profiles_render`, `device_render`).
+
+- **Keyboard matrix.** The keyboard is the editing surface: click or drag to
+  paint, right-click erases, arrows plus Space paint from the keyboard, Pick takes
+  a key's colour, Undo/Redo (Ctrl+Z, Ctrl+Shift+Z) with one step per stroke. A
+  fast drag is interpolated so no key between two frames is skipped. Unpainted
+  keys use a base colour, so leaving keys alone never makes the board dark. A
+  banner explains that painted keys are only sent with Custom keys and offers it.
+- **Lightbar.** Two schematic strips of nine segments (placement is unknown, so
+  they are numbered, not positioned). Click, Shift+click or drag selects; arrows,
+  Home/End, Space, Ctrl+A, Esc work. A segment that follows the effect is hatched
+  and says "Effect"; selection is an outline plus a check. Mirror to the other
+  side. Black is refused with an inline message.
+- **Profiles.** Saved profiles with a live preview. "Use profile" loads and
+  applies in one action (like the Omarchy quick-apply menu); it is the only
+  primary button. Rename in place, duplicate, delete behind a confirmation, update
+  from the current settings with a short Undo. The last profile cannot be deleted.
+  Stored brightness is never below 35 and primary colours are never black.
+- **Device.** Facts from the device definition (USB ids, matrix, counts, effects,
+  speed ranges with a Provisional tag), a clearly mocked connection card, and the
+  safety rules with the reason for each. "Copy details" puts a plain-text summary
+  on the clipboard.
+
+More decisions made without you:
+
+6. Matrix: unpainted keys use a base colour instead of "off".
+7. Profiles: "Use profile" applies immediately; the profile equal to the applied
+   settings is "Active" (none is, at first start).
+8. Lightbar: "Sync with keyboard" from the old app became "Use effect colour" for
+   the selection plus "Sync all with keyboard" (clear every custom colour). Say if
+   you meant something else.
+9. Device: key count is derived (81), not the 84 I quoted earlier.
+
+More for your critique:
+
+- Matrix: painted keys are told apart from base keys only by colour; add a small
+  mark on painted keys?
+- Lightbar: LEDs are numbered 1-9 (the vendor's 0-8).
+- Profiles: no key is "Active" until one is used.
+
 ## Not built yet
 
-Matrix, Lightbar, Profiles and Device screens (empty states only); animation;
-the shared effect engine (the preview uses a still-frame stand-in); live follow
-of an Omarchy theme switch while the window stays focused; persistence of the
-appearance settings; icons.
+Animation; the shared effect engine (the preview uses a still-frame stand-in);
+live follow of an Omarchy theme switch while the window stays focused;
+persistence of profiles and appearance settings; icons.

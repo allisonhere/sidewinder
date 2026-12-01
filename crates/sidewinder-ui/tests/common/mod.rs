@@ -40,10 +40,18 @@ pub fn latte() -> ThemeInput {
 
 /// An app in a window of `size`, following `theme` through the Omarchy source.
 pub fn harness_with(size: Vec2, theme: ThemeInput, accent: AccentChoice) -> Harness<'static, App> {
-    let appearance = Appearance { source: ThemeSource::Omarchy, accent, ..Appearance::default() };
+    let appearance = Appearance {
+        source: ThemeSource::Omarchy,
+        accent,
+        ..Appearance::default()
+    };
     let mut harness = Harness::builder()
         .with_size(size)
-        .with_theme(if theme.dark { egui::Theme::Dark } else { egui::Theme::Light })
+        .with_theme(if theme.dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        })
         .build_eframe(move |cc| App::with_appearance(&cc.egui_ctx, appearance, Some(theme)));
     harness.run();
     harness
@@ -51,15 +59,24 @@ pub fn harness_with(size: Vec2, theme: ThemeInput, accent: AccentChoice) -> Harn
 
 /// The default test app: dark, 1180x760.
 pub fn harness() -> Harness<'static, App> {
-    harness_with(Vec2::new(1180.0, 760.0), ThemeInput::FALLBACK_DARK, AccentChoice::Theme)
+    harness_with(
+        Vec2::new(1180.0, 760.0),
+        ThemeInput::FALLBACK_DARK,
+        AccentChoice::Theme,
+    )
 }
 
 /// Write the current frame to `$SIDEWINDER_REVIEW_DIR/<name>.png` (default
 /// `/tmp/sidewinder-review`) for design review. Needs a graphics adapter.
 pub fn save_png(harness: &mut Harness<'_, App>, name: &str) {
-    let dir = std::env::var("SIDEWINDER_REVIEW_DIR").unwrap_or_else(|_| "/tmp/sidewinder-review".into());
+    let dir =
+        std::env::var("SIDEWINDER_REVIEW_DIR").unwrap_or_else(|_| "/tmp/sidewinder-review".into());
     std::fs::create_dir_all(&dir).unwrap();
     let path = format!("{dir}/{name}.png");
-    harness.render().expect("needs a graphics adapter").save(&path).unwrap();
+    harness
+        .render()
+        .expect("needs a graphics adapter")
+        .save(&path)
+        .unwrap();
     println!("{path}");
 }

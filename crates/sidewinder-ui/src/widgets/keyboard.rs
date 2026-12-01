@@ -35,6 +35,97 @@ const MIN_LEGEND: f32 = 8.0;
 /// Draw the keyboard as the device definition lays it out. Keys sit on a grid
 /// of whole pixels so edges stay crisp.
 pub fn keyboard_preview(ui: &mut Ui, preview: &KeyboardPreview<'_>) -> Response {
+    keyboard_canvas(ui, preview, &CanvasOptions::default()).response
+}
+
+/// How the keyboard reacts to the pointer and keyboard.
+pub struct CanvasOptions {
+    /// What the keyboard area senses. `Sense::hover()` for a plain preview;
+    /// `Sense::click_and_drag().union(Sense::focusable_noninteractive())` style
+    /// senses make it an editing surface.
+    pub sense: Sense,
+    /// A key to ring as the keyboard cursor (matrix row and column).
+    pub marker: Option<(u8, u8)>,
+    /// Show the key name as a tooltip under the pointer.
+    pub tooltip: bool,
+}
+
+impl Default for CanvasOptions {
+    fn default() -> Self {
+        Self {
+            sense: Sense::hover(),
+            marker: None,
+            tooltip: true,
+        }
+    }
+}
+
+/// The key under the pointer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoveredKey {
+    /// Matrix row of the key's LED.
+    pub row: u8,
+    /// Matrix column of the key's LED.
+    pub col: u8,
+    /// Full key name, for example `Left Shift`.
+    pub name: String,
+}
+
+/// What [`keyboard_canvas`] drew and what the pointer is over.
+pub struct KeyboardOutput {
+    /// The response for the whole keyboard area.
+    pub response: Response,
+    /// The key under the pointer, if any (also while dragging).
+    pub hovered: Option<HoveredKey>,
+    /// Where the keys were drawn, for hit-testing other positions.
+    pub geometry: CanvasGeometry,
+}
+
+/// Where [`keyboard_canvas`] placed the keys.
+#[derive(Debug, Clone, Copy)]
+pub struct CanvasGeometry {
+    origin: Pos2,
+    unit: f32,
+    gap: f32,
+}
+
+impl CanvasGeometry {
+    /// The key drawn at `pos`, if any. Lets an editor follow a fast drag by
+    /// testing points between two frames, not only where the pointer ended up.
+    #[must_use]
+    pub fn key_at(&self, device: &DeviceDef, pos: Pos2) -> Option<HoveredKey> {
+        device.key_rects().find_map(|rect| {
+            let frame = key_frame(self.origin, self.unit, self.gap, &rect);
+            frame.contains(pos).then(|| HoveredKey {
+                row: rect.row,
+                col: rect.key.col,
+                name: key_name(&rect.key.openrgb),
+            })
+        })
+    }
+
+    /// Key size in points, which sets a sensible step for sampling a drag.
+    #[must_use]
+    pub fn unit(&self) -> f32 {
+        self.unit
+    }
+}
+
+fn key_frame(origin: Pos2, unit: f32, gap: f32, rect: &KeyRect<'_>) -> Rect {
+    Rect::from_min_size(
+        origin + Vec2::new(rect.x * unit, rect.y * unit),
+        Vec2::new(rect.w * unit, unit),
+    )
+    .shrink(gap / 2.0)
+}
+
+/// Like [`keyboard_preview`], and also reports the key under the pointer and
+/// can draw a keyboard cursor, so screens can build editors on top of it.
+pub fn keyboard_canvas(
+    ui: &mut Ui,
+    preview: &KeyboardPreview<'_>,
+    options: &CanvasOptions,
+) -> KeyboardOutput {
     let p = palette(ui.ctx());
     let (extent_w, extent_h) = preview.device.layout_extent();
     let unit = (ui.available_width() / extent_w)
@@ -45,7 +136,7 @@ pub fn keyboard_preview(ui: &mut Ui, preview: &KeyboardPreview<'_>) -> Response 
     let strips_height = space::LG + STRIP_HEIGHT + space::XS + 16.0;
     let total = Vec2::new(extent_w * unit, extent_h * unit + strips_height);
     let (area, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), total.y), Sense::hover());
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), total.y), options.sense);
     response
         .widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, preview.description.clone()));
     let origin = Pos2::new((area.center().x - total.x / 2.0).round(), area.top());
@@ -57,17 +148,15 @@ pub fn keyboard_preview(ui: &mut Ui, preview: &KeyboardPreview<'_>) -> Response 
     };
     let lit_share = 0.30 + 0.70 * preview.brightness.clamp(0.0, 1.0);
     let legend = FontId::proportional((unit * 0.3).clamp(11.0, size::SUBTITLE - 2.0));
-    let pointer = response.hover_pos();
-    let mut hovered_name: Option<String> = None;
+    let pointer = response
+        .interact_pointer_pos()
+        .or_else(|| response.hover_pos());
+    let mut hovered: Option<HoveredKey> = None;
     let painter = ui.painter();
     let radius = CornerRadius::same((unit * 0.14).round().clamp(3.0, 8.0) as u8);
 
     for rect in preview.device.key_rects() {
-        let frame = Rect::from_min_size(
-            origin + Vec2::new(rect.x * unit, rect.y * unit),
-            Vec2::new(rect.w * unit, unit),
-        )
-        .shrink(gap / 2.0);
+        let frame = key_frame(origin, unit, gap, &rect);
         let led = (preview.key_colour)(&rect);
         let fill = mix(cap, led, lit_share);
         if lit_share > 0.6 {
@@ -109,7 +198,19 @@ pub fn keyboard_preview(ui: &mut Ui, preview: &KeyboardPreview<'_>) -> Response 
                 Stroke::new(2.0, color(p.focus)),
                 StrokeKind::Outside,
             );
-            hovered_name = Some(key_name(&rect.key.openrgb));
+            hovered = Some(HoveredKey {
+                row: rect.row,
+                col: rect.key.col,
+                name: key_name(&rect.key.openrgb),
+            });
+        }
+        if options.marker == Some((rect.row, rect.key.col)) {
+            painter.rect_stroke(
+                frame.expand(1.0),
+                radius,
+                Stroke::new(2.0, color(p.focus)),
+                StrokeKind::Outside,
+            );
         }
     }
 
@@ -158,9 +259,14 @@ pub fn keyboard_preview(ui: &mut Ui, preview: &KeyboardPreview<'_>) -> Response 
         painter.text(anchor, align, label, caption.clone(), color(p.text_muted));
     }
 
-    match hovered_name {
-        Some(name) => response.on_hover_text(name),
-        None => response,
+    let response = match (&hovered, options.tooltip) {
+        (Some(key), true) => response.on_hover_text(key.name.clone()),
+        _ => response,
+    };
+    KeyboardOutput {
+        response,
+        hovered,
+        geometry: CanvasGeometry { origin, unit, gap },
     }
 }
 

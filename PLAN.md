@@ -239,7 +239,7 @@ Each phase ends with something you can see. Hardware lighting commands are sent
 |---|---|---|---|
 | 0 | Licence decision, name, repo, check script (`fmt`, `clippy`, `test`) | Workspace builds, **done** | No |
 | 1 | `sidewinder-core` + device definition for the V4 Pro 75% + layout geometry | Loader + 12 tests, layout rendered to SVG, **done** | No (read-only SDK query) |
-| 2 | **Design spec + egui mock screens** (static data, fake device) | **In progress.** Shell + Lighting screen, `DESIGN.md`, 9 behaviour tests, review renders. Matrix, Lightbar, Profiles, Device screens remain. Awaiting your critique. | No |
+| 2 | **Design spec + egui mock screens** (static data, fake device) | **Built, awaiting your critique.** Shell and all five screens on mock data, `DESIGN.md`, ~118 tests, review renders. | No |
 | 3 | Engine: port the 8 working effects, safety clamp, shared preview | Live preview matches effect math; unit tests for clamp rules | No |
 | 4 | Backend (OpenRGB SDK) + `sidewinderd` + socket + `sidewinderctl` + profile store | Daemon replaces `server.mjs` behind the same safety rules | Only on your ask |
 | 5 | UI wired to daemon; parity checklist; Omarchy menu + Noctalia switch to `sidewinderctl` | Daily-driver candidate | Only on your ask |
