@@ -13,6 +13,15 @@ use egui::{Align, Layout, ScrollArea, Ui, Vec2};
 /// Widest the page content grows; wider windows centre it.
 pub const CONTENT_MAX_WIDTH: f32 = 1240.0;
 
+/// Space above a page title and the gap below it. Tight on purpose: vertical
+/// room is what decides whether a screen fits without scrolling.
+pub const TITLE_TOP: f32 = crate::theme::tokens::space::SM;
+/// Gap between a page title and the content.
+pub const TITLE_GAP: f32 = crate::theme::tokens::space::MD;
+
+/// Space left at the bottom of a page.
+pub const PAGE_BOTTOM: f32 = crate::theme::tokens::space::LG;
+
 /// The frame every screen draws into: a vertical scroll area (a fallback, not
 /// the plan) around content centred at most [`CONTENT_MAX_WIDTH`] wide.
 /// `content` receives the viewport height, so a screen can choose a roomier

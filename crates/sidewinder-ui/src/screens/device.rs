@@ -21,7 +21,7 @@ const WIDE_FROM: f32 = 900.0;
 const LABEL_WIDTH: f32 = 104.0;
 /// Minimum height of a definition-list row, so rows with chips and rows with
 /// plain text share one rhythm.
-const ROW_HEIGHT: f32 = 24.0;
+const ROW_HEIGHT: f32 = 22.0;
 /// How long the copy button reads "Copied".
 const COPIED_FOR: Duration = Duration::from_secs(2);
 const COPY_BUTTON_WIDTH: f32 = 120.0;
@@ -126,7 +126,7 @@ pub fn details_text(device: &DeviceDef) -> String {
 
 fn content(ui: &mut Ui, device: &DeviceDef) {
     let p = palette(ui.ctx());
-    ui.add_space(space::LG);
+    ui.add_space(super::TITLE_TOP);
     egui::Sides::new().shrink_left().truncate().show(
         ui,
         |ui| {
@@ -138,7 +138,7 @@ fn content(ui: &mut Ui, device: &DeviceDef) {
         },
         |ui| copy_button(ui, device),
     );
-    ui.add_space(space::MD);
+    ui.add_space(space::SM);
 
     let gap = space::LG;
     let available = ui.available_width();
@@ -338,10 +338,10 @@ fn safety_card(ui: &mut Ui) {
     let p = palette(ui.ctx());
     card(ui, |ui| {
         section_label(ui, "Safety rules");
-        ui.add_space(space::SM);
+        ui.add_space(space::XS);
         for (index, (rule, reason)) in rules.iter().enumerate() {
             if index > 0 {
-                ui.add_space(space::SM);
+                ui.add_space(space::XS);
             }
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = space::SM;

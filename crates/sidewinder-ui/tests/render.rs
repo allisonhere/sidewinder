@@ -199,4 +199,13 @@ fn render_for_review() {
         |app| app.draft_mut().effect = EffectId::Wave,
         |_| {},
     );
+    render(
+        "dark-691",
+        azure_glow(),
+        theme,
+        egui::vec2(1264.0, 691.0),
+        1.0,
+        |_| {},
+        |_| {},
+    );
 }

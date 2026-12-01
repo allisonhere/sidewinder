@@ -9,7 +9,8 @@ use sidewinder_ui::App;
 use sidewinder_ui::theme::{AccentChoice, Appearance, ThemeInput, ThemeSource};
 
 /// Common desktop sizes the screens must fit at without a scrollbar.
-pub const FIT_SIZES: [(f32, f32); 6] = [
+pub const FIT_SIZES: [(f32, f32); 7] = [
+    (1264.0, 691.0),
     (1280.0, 720.0),
     (1366.0, 768.0),
     (1280.0, 800.0),

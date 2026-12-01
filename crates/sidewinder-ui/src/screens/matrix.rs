@@ -177,13 +177,13 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
         history.undo(&mut doc.matrix);
     }
 
-    ui.add_space(space::LG);
+    ui.add_space(super::TITLE_TOP);
     ui.label(
         RichText::new("Keyboard matrix")
             .text_style(TextStyle::Heading)
             .color(color(p.text)),
     );
-    ui.add_space(space::LG);
+    ui.add_space(super::TITLE_GAP);
 
     let roomy = viewport_height >= ROOMY_FROM;
     let gap = if roomy { space::XL } else { space::LG };
@@ -205,7 +205,7 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
         ui.add_space(gap);
         inspector(ui, device, doc, &mut editor, &mut history, roomy);
     }
-    ui.add_space(space::XL);
+    ui.add_space(super::PAGE_BOTTOM);
 
     ui.data_mut(|data| {
         data.insert_temp(editor_id, editor);

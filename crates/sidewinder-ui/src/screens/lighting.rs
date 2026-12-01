@@ -51,13 +51,13 @@ fn column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
 
 fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height: f32) {
     let p = palette(ui.ctx());
-    ui.add_space(space::LG);
+    ui.add_space(super::TITLE_TOP);
     ui.label(
         RichText::new("Lighting")
             .text_style(TextStyle::Heading)
             .color(color(p.text)),
     );
-    ui.add_space(space::LG);
+    ui.add_space(super::TITLE_GAP);
 
     let roomy = viewport_height >= ROOMY_FROM;
     let gap = if roomy { space::XL } else { space::LG };
@@ -94,7 +94,7 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
             inspector(ui, &mut doc.lighting, roomy);
         }
     }
-    ui.add_space(space::XL);
+    ui.add_space(super::PAGE_BOTTOM);
 }
 
 fn preview(ui: &mut Ui, device: &DeviceDef, doc: &Document, max_unit: f32) {

@@ -221,13 +221,13 @@ fn caption(ui: &mut Ui, text: &str) {
 
 fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height: f32) {
     let p = palette(ui.ctx());
-    ui.add_space(space::LG);
+    ui.add_space(super::TITLE_TOP);
     ui.label(
         RichText::new("Lightbar")
             .text_style(TextStyle::Heading)
             .color(color(p.text)),
     );
-    ui.add_space(space::LG);
+    ui.add_space(super::TITLE_GAP);
 
     let strips = strips_of(device);
     if strips.is_empty() {
@@ -269,7 +269,7 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
         colour_panel(ui, doc, &strips, &mut view, roomy);
     }
     if roomy {
-        ui.add_space(space::XL);
+        ui.add_space(super::PAGE_BOTTOM);
     }
     ui.data_mut(|data| data.insert_temp(View::view_id(), view));
 }

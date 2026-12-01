@@ -4,6 +4,8 @@
 #![allow(missing_docs)]
 
 use egui::accesskit::Role;
+mod common;
+
 use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -186,14 +188,7 @@ fn the_keyboard_preview_has_a_spoken_description() {
 #[test]
 fn every_effect_fits_without_scrolling_at_common_desktop_sizes() {
     use sidewinder_ui::model::EFFECTS;
-    for (width, height) in [
-        (1280.0, 720.0),
-        (1366.0, 768.0),
-        (1280.0, 800.0),
-        (1440.0, 900.0),
-        (1280.0, 1024.0),
-        (1920.0, 1080.0),
-    ] {
+    for (width, height) in common::FIT_SIZES {
         let mut h = Harness::builder()
             .with_size(Vec2::new(width, height))
             .build_eframe(|cc| {

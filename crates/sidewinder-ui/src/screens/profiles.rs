@@ -387,7 +387,7 @@ fn content(
         detail(ui, state, doc, applied, device, unit)
     };
     if available < WIDE_FROM {
-        ui.add_space(space::XL);
+        ui.add_space(super::PAGE_BOTTOM);
     }
     match act {
         Some(act) => perform(ui.ctx(), state, doc, act),
