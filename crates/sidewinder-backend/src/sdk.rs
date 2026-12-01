@@ -65,6 +65,12 @@ impl SdkClient {
         self.guarded(|client| client.lookup(needle))
     }
 
+    /// Connect (if needed) and ask the server how many controllers it lists.
+    /// Used to tell a usable server from a port that merely accepts.
+    pub(crate) fn connected_controller_count(&mut self) -> Result<u32, BackendError> {
+        self.guarded(Self::controller_count)
+    }
+
     /// Send one colour per LED to the controller whose name contains `needle`.
     /// Refuses, sending nothing, when `cells` is not exactly one colour per LED
     /// the controller has: the server's array includes unnamed gap cells, and a

@@ -64,3 +64,29 @@ pub fn find_by_usb(vid: u16, pid: u16) -> Option<(&'static DeviceDef, &'static U
             .map(|id| (def, id))
     })
 }
+
+/// Where the kernel lists USB devices.
+pub const SYSFS_USB: &str = "/sys/bus/usb/devices";
+
+/// Whether the keyboard is on the USB bus right now, read from `sysfs_usb`
+/// (normally [`SYSFS_USB`]). It only reads the kernel's device list: it
+/// never talks to the keyboard and never changes its lighting, so it is safe to
+/// ask at any time, unlike a lighting backend.
+#[must_use]
+pub fn is_connected(device: &DeviceDef, sysfs_usb: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(sysfs_usb) else {
+        return false;
+    };
+    let hex = |dir: &std::path::Path, file: &str| {
+        std::fs::read_to_string(dir.join(file))
+            .ok()
+            .and_then(|text| u16::from_str_radix(text.trim(), 16).ok())
+    };
+    entries.flatten().any(|entry| {
+        let dir = entry.path();
+        match (hex(&dir, "idVendor"), hex(&dir, "idProduct")) {
+            (Some(vid), Some(pid)) => device.usb.iter().any(|id| id.vid == vid && id.pid == pid),
+            _ => false,
+        }
+    })
+}

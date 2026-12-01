@@ -158,3 +158,26 @@ fn rejects_unknown_fields() {
     );
     assert!(matches!(parse(&text), Err(LoadError::Parse(_))));
 }
+
+#[test]
+fn presence_is_read_from_the_usb_device_list() {
+    let device = &sidewinder_devices::builtin()[0];
+    let dir = std::env::temp_dir().join(format!("sw-usb-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let add = |name: &str, vid: &str, pid: &str| {
+        let d = dir.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("idVendor"), format!("{vid}\n")).unwrap();
+        std::fs::write(d.join("idProduct"), format!("{pid}\n")).unwrap();
+    };
+    assert!(
+        !sidewinder_devices::is_connected(device, &dir),
+        "no list, no keyboard"
+    );
+    add("1-1", "1532", "0f62"); // another Razer device
+    add("1-2", "046d", "02b3"); // right product id, wrong vendor
+    assert!(!sidewinder_devices::is_connected(device, &dir));
+    add("1-3", "1532", "02b3");
+    assert!(sidewinder_devices::is_connected(device, &dir));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

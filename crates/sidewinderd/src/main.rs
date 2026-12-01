@@ -4,11 +4,14 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
-use sidewinder_backend::{Backend, OpenRgbBackend, OpenRgbConfig};
-use sidewinderd::{Daemon, DryRun, Options, Persistence, bind, serve};
+use sidewinder_backend::{Backend, OpenRgbBackend, OpenRgbConfig, OpenRgbServer, ServerTimings};
+use sidewinderd::{
+    Daemon, DryRun, Options, Persistence, Presence, ServerControl, Source, Watcher, bind, serve,
+};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum BackendKind {
@@ -51,6 +54,8 @@ fn run(args: Args) -> Result<(), String> {
     let device = sidewinder_devices::builtin()
         .first()
         .ok_or("no device definitions are built in")?;
+    let mut options = Options::default();
+    let mut server: Option<Arc<OpenRgbServer>> = None;
     let backend: Box<dyn Backend> = match args.backend {
         BackendKind::DryRun => Box::new(DryRun::default()),
         BackendKind::Openrgb => {
@@ -58,6 +63,13 @@ fn run(args: Args) -> Result<(), String> {
             if let Some(binary) = args.openrgb {
                 config.binary = binary;
             }
+            // The server is created idle: starting OpenRGB can reset the
+            // keyboard's lighting, so it only starts when frames are sent.
+            server = Some(Arc::new(OpenRgbServer::new(
+                &config,
+                ServerTimings::default(),
+            )));
+            options.presence = Presence::Usb(sidewinder_devices::SYSFS_USB.into());
             Box::new(OpenRgbBackend::new(config))
         }
     };
@@ -79,18 +91,45 @@ fn run(args: Args) -> Result<(), String> {
             .map_err(|e| format!("cannot watch signals: {e}"))?;
     }
 
-    let daemon = Arc::new(Daemon::new(
-        device,
-        backend,
-        profiles,
-        persistence,
-        Options::default(),
-    ));
+    let mut daemon = Daemon::new(device, backend, profiles, persistence, options);
+    if let Some(server) = &server {
+        daemon = daemon.with_server(Arc::clone(server) as Arc<dyn ServerControl>);
+    }
+    let daemon = Arc::new(daemon);
+
+    // Housekeeping: recover a dead stream, check the server still sees the keyboard.
+    let ticker = {
+        let daemon = Arc::clone(&daemon);
+        let shutdown = Arc::clone(&shutdown);
+        std::thread::spawn(move || {
+            let mut slept = Duration::ZERO;
+            while !shutdown.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(100));
+                slept += Duration::from_millis(100);
+                if slept >= Duration::from_secs(3) {
+                    slept = Duration::ZERO;
+                    daemon.tick();
+                }
+            }
+        })
+    };
+    // A re-enumerating keyboard or a resume from sleep makes a running server stale.
+    let watcher = server.as_ref().map(|_| {
+        let daemon = Arc::clone(&daemon);
+        Watcher::start(
+            &Source::system(),
+            Duration::from_secs(5),
+            Duration::from_secs(60),
+            move |why| daemon.recover(why),
+        )
+    });
     eprintln!(
         "sidewinderd: listening on {}; nothing is sent to the keyboard until a client asks",
         socket.display()
     );
     let served = serve(&daemon, &listener, &shutdown);
+    drop(watcher);
+    let _ = ticker.join();
     daemon.shutdown();
     // Best effort: a leftover socket is replaced on the next start anyway.
     let _ = std::fs::remove_file(&socket);

@@ -27,6 +27,7 @@ fn daemon_with(rec: &RecordingBackend, persistence: Persistence, profiles: Colle
         persistence,
         Options {
             frame_interval: FAST,
+            ..Options::default()
         },
     )
 }

@@ -1,33 +1,114 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use sidewinder_backend::{Backend, BackendError};
-use sidewinder_core::DeviceDef;
-use sidewinder_engine::{Frame, Kind, Layout, Overrides, Settings, check, compose, is_dark};
+use sidewinder_core::{DeviceDef, Rgb};
+use sidewinder_engine::{
+    EffectId, Frame, Kind, Layout, Overrides, Settings, Value, check, compose, is_dark,
+};
 use sidewinder_ipc::{
     DeviceStatus, ErrorCode, OverridesWire, ProfileWire, Request, Response, SettingsWire,
     StatusWire, VERSION,
 };
 use sidewinder_profiles::{Collection, Profile, Store, StoreError};
 
-/// Tunables that tests and packaging may change.
+/// How the daemon finds out whether the keyboard is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Presence {
+    /// Ask the backend. Right for a backend that cannot disturb the keyboard.
+    Backend,
+    /// Read the kernel's USB device list in this directory. Starting OpenRGB
+    /// just to look can reset the keyboard's lighting, so a status request must
+    /// not do it.
+    Usb(PathBuf),
+}
+
+impl ServerControl for sidewinder_backend::OpenRgbServer {
+    fn ensure_running(&self) {
+        Self::ensure_running(self);
+    }
+    fn stop(&self) {
+        Self::stop(self);
+    }
+    fn restart(&self, reason: &str) {
+        Self::restart(self, reason);
+    }
+}
+
+/// How long the daemon keeps trying to bring a stream back, and how often it
+/// checks. The defaults are those of the Node daemon, which were tuned after
+/// real incidents: a freshly started OpenRGB server needs seconds to detect the
+/// keyboard and sometimes comes up seeing nothing.
 #[derive(Debug, Clone, Copy)]
+pub struct Recovery {
+    /// Tries to resume a stream after the OpenRGB server restarted.
+    pub attempts: u32,
+    /// Wait before each of those tries.
+    pub retry: Duration,
+    /// Tries of the last resort, a plain static colour, if resuming failed.
+    pub fallback_attempts: u32,
+    /// Wait between those tries.
+    pub fallback_retry: Duration,
+    /// How long a request that needs the OpenRGB server waits for it to see the
+    /// keyboard.
+    pub ready_timeout: Duration,
+    /// How often it looks while waiting.
+    pub ready_poll: Duration,
+    /// A device-visibility check runs every this many [`Daemon::tick`]s.
+    pub check_every_ticks: u32,
+}
+
+impl Default for Recovery {
+    fn default() -> Self {
+        Self {
+            attempts: 20,
+            retry: Duration::from_millis(1500),
+            fallback_attempts: 5,
+            fallback_retry: Duration::from_secs(2),
+            ready_timeout: Duration::from_secs(15),
+            ready_poll: Duration::from_millis(500),
+            check_every_ticks: 60,
+        }
+    }
+}
+
+/// Tunables that tests and packaging may change.
+#[derive(Debug, Clone)]
 pub struct Options {
     /// Time between frames of a software effect. About 14 frames a second keeps
     /// the USB bus and the CPU quiet, which is what the Node daemon did.
     pub frame_interval: Duration,
+    /// How presence is determined.
+    pub presence: Presence,
+    /// Recovery timings.
+    pub recovery: Recovery,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
             frame_interval: Duration::from_millis(70),
+            presence: Presence::Backend,
+            recovery: Recovery::default(),
         }
     }
+}
+
+/// The process that frames travel through, as the daemon needs to steer it.
+/// It must start nothing until [`ensure_running`](Self::ensure_running):
+/// starting OpenRGB can reset the keyboard's lighting.
+pub trait ServerControl: Send + Sync {
+    /// Start the server if it is not running.
+    fn ensure_running(&self);
+    /// Stop the server and stay stopped until the next `ensure_running`.
+    fn stop(&self);
+    /// Start a fresh server, for a stale one. A no-op while stopped.
+    fn restart(&self, reason: &str);
 }
 
 /// Where profile changes go.
@@ -81,6 +162,8 @@ impl Persistence {
 /// What status reports; readable while an apply is in flight.
 #[derive(Default)]
 struct Shared {
+    /// A stream died on a backend error and has not been recovered yet.
+    stream_failed: bool,
     applied: Option<SettingsWire>,
     active_profile: Option<String>,
     streaming: Option<String>,
@@ -92,6 +175,26 @@ struct Ops {
     profiles: Collection,
     persistence: Persistence,
     runner: Option<Runner>,
+    /// Bumped by every client request that changes the lighting, so a recovery
+    /// in progress can tell that someone else took over.
+    generation: u64,
+    /// What to put back if the stream has to be restarted.
+    resume: Option<Resume>,
+}
+
+/// A streamed picture that recovery may have to restore.
+#[derive(Clone)]
+struct Resume {
+    settings: Settings,
+    overrides: Overrides,
+    profile: Option<String>,
+}
+
+/// Counts for [`Daemon::tick`].
+#[derive(Default)]
+struct Ticks {
+    count: u32,
+    misses: u32,
 }
 
 /// The daemon: one keyboard, one backend.
@@ -102,6 +205,9 @@ pub struct Daemon {
     shared: Arc<Mutex<Shared>>,
     ops: Mutex<Ops>,
     options: Options,
+    server: Option<Arc<dyn ServerControl>>,
+    recovering: AtomicBool,
+    ticks: Mutex<Ticks>,
 }
 
 impl Daemon {
@@ -124,9 +230,22 @@ impl Daemon {
                 profiles,
                 persistence,
                 runner: None,
+                generation: 0,
+                resume: None,
             }),
             options,
+            server: None,
+            recovering: AtomicBool::new(false),
+            ticks: Mutex::new(Ticks::default()),
         }
+    }
+
+    /// Steer this OpenRGB server: start it when frames are about to be sent,
+    /// stop it when a firmware effect takes over, restart it when it goes stale.
+    #[must_use]
+    pub fn with_server(mut self, server: Arc<dyn ServerControl>) -> Self {
+        self.server = Some(server);
+        self
     }
 
     /// Stop streaming. The keyboard keeps showing the last frame.
@@ -146,6 +265,7 @@ impl Daemon {
                 overrides,
             } => {
                 let mut ops = lock(&self.ops);
+                ops.generation += 1;
                 let applied = parse(&settings, &overrides).and_then(|(settings, overrides)| {
                     self.apply(&mut ops, &settings, &overrides, None)
                 });
@@ -163,6 +283,7 @@ impl Daemon {
             }
             Request::ApplyProfile { profile } => {
                 let mut ops = lock(&self.ops);
+                ops.generation += 1;
                 self.apply_profile(&mut ops, &profile)
                     .map_or_else(Response::from, |effect| Response::Applied { effect })
             }
@@ -180,10 +301,13 @@ impl Daemon {
     }
 
     fn status(&self) -> StatusWire {
-        // A read-only look at the backend, skipped while an apply holds it.
-        let seen = match self.backend.try_lock() {
-            Ok(mut backend) => Some(backend.detect(self.device).is_ok()),
-            Err(_) => None,
+        let seen = match &self.options.presence {
+            Presence::Usb(root) => Some(sidewinder_devices::is_connected(self.device, root)),
+            // A read-only look at the backend, skipped while an apply holds it.
+            Presence::Backend => match self.backend.try_lock() {
+                Ok(mut backend) => Some(backend.detect(self.device).is_ok()),
+                Err(_) => None,
+            },
         };
         let mut shared = lock(&self.shared);
         if let Some(connected) = seen {
@@ -259,15 +383,33 @@ impl Daemon {
         }
 
         let sent = match &first {
-            Some(frame) => lock(&self.backend).send_frame(self.device, frame),
-            None => lock(&self.backend).apply_firmware(self.device, settings),
+            Some(frame) => self.server_ready().and_then(|()| {
+                lock(&self.backend)
+                    .send_frame(self.device, frame)
+                    .map_err(|e| (e.to_string(), !matches!(e, BackendError::NotFound(_))))
+            }),
+            None => {
+                // Nothing needs the server any more, and a stopped one cannot go stale.
+                if let Some(server) = &self.server {
+                    server.stop();
+                }
+                lock(&self.backend)
+                    .apply_firmware(self.device, settings)
+                    .map_err(|e| (e.to_string(), !matches!(e, BackendError::NotFound(_))))
+            }
         };
-        if let Err(e) = sent {
-            lock(&self.shared).connected = !matches!(e, BackendError::NotFound(_));
-            return Err(error(ErrorCode::Backend, e.to_string()));
+        if let Err((message, still_there)) = sent {
+            lock(&self.shared).connected = still_there;
+            return Err(error(ErrorCode::Backend, message));
         }
 
+        ops.resume = streamed.then(|| Resume {
+            settings: settings.clone(),
+            overrides: overrides.clone(),
+            profile: profile.map(str::to_owned),
+        });
         let mut shared = lock(&self.shared);
+        shared.stream_failed = false;
         shared.connected = true;
         shared.applied = Some(SettingsWire::from_settings(settings));
         shared.active_profile = profile.map(str::to_owned);
@@ -287,6 +429,173 @@ impl Daemon {
         }
         Ok(settings.effect.as_str().to_owned())
     }
+
+    /// Make sure the OpenRGB server is running and sees the keyboard before a
+    /// frame is sent. A fresh server needs a few seconds to detect devices.
+    fn server_ready(&self) -> Result<(), (String, bool)> {
+        let Some(server) = &self.server else {
+            return Ok(());
+        };
+        server.ensure_running();
+        let recovery = self.options.recovery;
+        let deadline = Instant::now() + recovery.ready_timeout;
+        loop {
+            let seen = lock(&self.backend).detect(self.device);
+            match seen {
+                Ok(_) => return Ok(()),
+                Err(e) if Instant::now() >= deadline => {
+                    return Err((
+                        format!(
+                            "OpenRGB did not see the keyboard within {} seconds: {e}",
+                            recovery.ready_timeout.as_secs()
+                        ),
+                        false,
+                    ));
+                }
+                Err(_) => thread::sleep(recovery.ready_poll),
+            }
+        }
+    }
+
+    /// Bring the lighting back after something went stale: the stream died, the
+    /// keyboard re-enumerated, or the system woke from sleep. Blocks until it
+    /// has finished or someone else changed the lighting meanwhile. Does
+    /// nothing while another recovery runs.
+    ///
+    /// Only a streamed picture needs this: a firmware effect lives in the
+    /// keyboard, and every firmware command detects the keyboard afresh.
+    pub fn recover(&self, reason: &str) {
+        if self.recovering.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let _done = Clear(&self.recovering);
+        eprintln!("sidewinderd: recovering ({reason})");
+        let recovery = self.options.recovery;
+        let (generation, resume) = {
+            let mut ops = lock(&self.ops);
+            if let Some(runner) = ops.runner.take() {
+                runner.stop();
+            }
+            let mut shared = lock(&self.shared);
+            shared.streaming = None;
+            shared.stream_failed = false;
+            (ops.generation, ops.resume.clone())
+        };
+        let Some(resume) = resume else { return };
+        if let Some(server) = &self.server {
+            server.restart(reason);
+        }
+
+        for attempt in 1..=recovery.attempts {
+            thread::sleep(recovery.retry);
+            let mut ops = lock(&self.ops);
+            if ops.generation != generation {
+                return;
+            }
+            let tried = self.apply(
+                &mut ops,
+                &resume.settings,
+                &resume.overrides,
+                resume.profile.as_deref(),
+            );
+            match tried {
+                Ok(_) => {
+                    eprintln!("sidewinderd: resumed {}", resume.settings.effect.as_str());
+                    return;
+                }
+                Err(Failure {
+                    code: ErrorCode::Safety,
+                    ..
+                }) => break,
+                Err(failure) => eprintln!(
+                    "sidewinderd: resume attempt {attempt}/{} failed: {}",
+                    recovery.attempts, failure.message
+                ),
+            }
+        }
+
+        // The last resort: a plain, visible colour, so a failed recovery never
+        // leaves the keyboard dark.
+        eprintln!("sidewinderd: giving up on resuming; applying a safe static colour");
+        let fallback = safe_fallback();
+        for attempt in 1..=recovery.fallback_attempts {
+            {
+                let mut ops = lock(&self.ops);
+                if ops.generation != generation {
+                    return;
+                }
+                match self.apply(&mut ops, &fallback, &Overrides::default(), None) {
+                    Ok(_) => return,
+                    Err(failure) => eprintln!(
+                        "sidewinderd: fallback attempt {attempt}/{} failed: {}",
+                        recovery.fallback_attempts, failure.message
+                    ),
+                }
+            }
+            thread::sleep(recovery.fallback_retry);
+        }
+        eprintln!("sidewinderd: the fallback failed too; the keyboard's state is unknown");
+    }
+
+    /// Periodic housekeeping, called every few seconds: recover a stream that
+    /// died, and now and then check that the OpenRGB server still sees the
+    /// keyboard while a picture is being streamed (two misses in a row restart
+    /// it). Returns quickly unless it has to recover.
+    pub fn tick(&self) {
+        if lock(&self.shared).stream_failed {
+            self.recover("streaming failed");
+            return;
+        }
+        if self.server.is_none() || self.recovering.load(Ordering::Acquire) {
+            return;
+        }
+        let check_now = {
+            let mut ticks = lock(&self.ticks);
+            ticks.count += 1;
+            ticks
+                .count
+                .is_multiple_of(self.options.recovery.check_every_ticks.max(1))
+        };
+        if !check_now {
+            return;
+        }
+        if lock(&self.ops).resume.is_none() {
+            lock(&self.ticks).misses = 0;
+            return;
+        }
+        let seen = lock(&self.backend).detect(self.device).is_ok();
+        let misses = {
+            let mut ticks = lock(&self.ticks);
+            ticks.misses = if seen { 0 } else { ticks.misses + 1 };
+            ticks.misses
+        };
+        if misses >= 2 {
+            lock(&self.ticks).misses = 0;
+            self.recover("the OpenRGB server cannot see the keyboard");
+        }
+    }
+}
+
+/// Clears a flag when dropped.
+struct Clear<'a>(&'a AtomicBool);
+
+impl Drop for Clear<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// A plain static colour at a comfortable brightness: the documented restore.
+fn safe_fallback() -> Settings {
+    let mut settings = Settings {
+        brightness: 80,
+        ..Settings::default()
+    };
+    settings.effect = EffectId::STATIC;
+    settings
+        .params
+        .set("colour", Value::Colour(Rgb::new(0x00, 0xAA, 0xFF)));
+    settings
 }
 
 /// Everything the streaming thread needs.
@@ -329,6 +638,7 @@ impl Runner {
                         eprintln!("sidewinderd: streaming stopped: {e}");
                         let mut shared = lock(&stream.shared);
                         shared.streaming = None;
+                        shared.stream_failed = true;
                         shared.connected = !matches!(e, BackendError::NotFound(_));
                         break;
                     }

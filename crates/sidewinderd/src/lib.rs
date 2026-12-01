@@ -12,7 +12,9 @@
 mod daemon;
 mod dry_run;
 mod server;
+mod watch;
 
-pub use daemon::{Daemon, Options, Persistence};
+pub use daemon::{Daemon, Options, Persistence, Presence, Recovery, ServerControl};
 pub use dry_run::DryRun;
 pub use server::{bind, serve};
+pub use watch::{Kind, Settle, Source, UdevParser, Watcher, is_resume_signal, razer_usb_change};
