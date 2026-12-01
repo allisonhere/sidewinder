@@ -12,16 +12,14 @@ use egui::{
 use sidewinder_core::{DeviceDef, Rgb};
 
 use super::Outcome;
-use crate::model::{
-    Colours, Direction, Document, EffectId, LightbarState, LightingState, MIN_BRIGHTNESS,
-    MatrixState, info,
-};
-use crate::preview::card_stops;
+use crate::model::{Document, Settings};
+use crate::preview::{card_stops, layout};
 use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette, semibold};
 use crate::widgets::{
     LIST_ROW_HEIGHT, card, document_preview, list_row, primary_button, section_label, status_tag,
 };
+use sidewinder_engine::{EffectId, ParamKind, Params, Value};
 
 const CONTENT_MAX_WIDTH: f32 = 1240.0;
 /// From this content width the list and the detail pane sit side by side.
@@ -108,37 +106,38 @@ struct Delete {
 impl Default for ProfilesState {
     /// The four profiles the old app shipped with.
     fn default() -> Self {
-        let seed = |effect: EffectId, brightness: u8, change: &dyn Fn(&mut LightingState)| {
-            let mut lighting = LightingState {
+        let seed = |effect: EffectId, brightness: u8, change: &dyn Fn(&mut Params)| {
+            let mut lighting = Settings {
                 effect,
                 brightness,
-                ..LightingState::default()
+                ..Settings::default()
             };
-            change(&mut lighting);
+            change(&mut lighting.params);
             Document {
-                matrix: MatrixState {
-                    base: lighting.primary,
-                    ..MatrixState::default()
-                },
                 lighting,
-                lightbar: LightbarState::default(),
+                ..Document::default()
             }
         };
-        let colour = |hex: &str| hex.parse::<Rgb>().expect("seed colours are valid");
+        let colour = |hex: &str| Value::Colour(hex.parse::<Rgb>().expect("seed colours are valid"));
         let docs = [
             (
                 "Allie Daily",
-                seed(EffectId::Static, 72, &|l| l.primary = colour("#00d5ff")),
+                seed(EffectId::STATIC, 72, &|p| {
+                    p.set("colour", colour("#00d5ff"))
+                }),
             ),
             (
                 "Night Desk",
-                seed(EffectId::Breathing, 35, &|l| {
-                    l.primary = colour("#a78bfa");
-                    l.secondary = colour("#ff375f");
+                seed(EffectId::BREATHING, 35, &|p| {
+                    p.set("colour", colour("#a78bfa"));
+                    p.set("colour2", colour("#ff375f"));
                 }),
             ),
-            ("Focus Wave", seed(EffectId::Wave, 55, &|l| l.speed = 56)),
-            ("Allie's Rainbow", seed(EffectId::Spectrum, 100, &|_| {})),
+            (
+                "Focus Wave",
+                seed(EffectId::WAVE, 55, &|p| p.set("speed", Value::Int(56))),
+            ),
+            ("Allie's Rainbow", seed(EffectId::SPECTRUM, 100, &|_| {})),
         ];
         let profiles: Vec<Profile> = docs
             .into_iter()
@@ -165,16 +164,14 @@ impl Default for ProfilesState {
     }
 }
 
-/// A profile can never be too dark to see or have a black main colour.
+/// A profile can never be too dark to see or hold a black colour: the engine's
+/// safety rules are applied to anything stored.
 fn sanitised(doc: &Document) -> Document {
     let mut doc = doc.clone();
-    doc.lighting.brightness = doc.lighting.brightness.clamp(MIN_BRIGHTNESS, 100);
-    if doc.lighting.primary == Rgb::BLACK {
-        doc.lighting.primary = LightingState::default().primary;
-    }
-    if doc.matrix.base == Rgb::BLACK {
-        doc.matrix.base = MatrixState::default().base;
-    }
+    let mut overrides = doc.overrides();
+    sidewinder_engine::sanitize(&mut doc.lighting, &mut overrides);
+    doc.matrix.painted = overrides.keys;
+    doc.lightbar.custom = overrides.underglow;
     doc
 }
 
@@ -311,6 +308,8 @@ pub fn show(
     device: &DeviceDef,
 ) -> Outcome {
     state.tick(ui.ctx());
+    let engine_layout = layout(ui.ctx(), device);
+    ui.data_mut(|data| data.insert_temp(layout_id(), engine_layout));
     let height = ui.available_height();
     let mut apply = false;
     let output = egui::ScrollArea::vertical()
@@ -665,9 +664,9 @@ fn new_profile(ui: &mut Ui, state: &mut ProfilesState, doc: &Document) {
 }
 
 /// The colours a profile's row shows.
-fn stops(doc: &Document) -> Vec<Rgb> {
-    if doc.lighting.effect == EffectId::Direct {
-        let mut stops = vec![doc.matrix.base];
+fn stops(ui: &Ui, doc: &Document) -> Vec<Rgb> {
+    if doc.lighting.effect.effect().accepts_key_overrides() {
+        let mut stops = vec![doc.base_colour()];
         for colour in doc.matrix.painted.values() {
             if stops.len() < 6 && !stops.contains(colour) {
                 stops.push(*colour);
@@ -675,15 +674,22 @@ fn stops(doc: &Document) -> Vec<Rgb> {
         }
         stops
     } else {
-        card_stops(&doc.lighting, doc.lighting.effect).to_vec()
+        let layout = ui
+            .data(|data| data.get_temp::<std::sync::Arc<sidewinder_engine::Layout>>(layout_id()))
+            .expect("show() stores the layout before the list draws");
+        card_stops(&layout, doc.lighting.effect.effect(), &doc.lighting.params).to_vec()
     }
+}
+
+fn layout_id() -> Id {
+    Id::new("profiles-layout")
 }
 
 /// "Static, 72%".
 fn summary(doc: &Document) -> String {
     format!(
         "{}, {}%",
-        info(doc.lighting.effect).name,
+        doc.lighting.effect.effect().name(),
         doc.lighting.brightness
     )
 }
@@ -736,7 +742,7 @@ fn list(ui: &mut Ui, state: &mut ProfilesState, applied: &Document, budget: Opti
                             profile.id,
                             &profile.name,
                             &summary(&profile.doc),
-                            &stops(&profile.doc),
+                            &stops(ui, &profile.doc),
                             active.then_some("Active"),
                             selected,
                         );
@@ -804,41 +810,38 @@ enum Fact {
     Colour(Rgb),
 }
 
-/// The facts worth showing for a profile, in reading order.
+/// The facts worth showing for a profile, in reading order. Parameters come
+/// from the effect's own specs, so a new effect needs nothing here.
 fn facts(doc: &Document) -> Vec<(&'static str, Fact)> {
     let state = &doc.lighting;
-    let effect = info(state.effect);
+    let effect = state.effect.effect();
     let mut facts = vec![
-        ("Effect", Fact::Text(effect.name.to_owned())),
+        ("Effect", Fact::Text(effect.name().to_owned())),
         ("Brightness", Fact::Text(format!("{}%", state.brightness))),
     ];
-    if effect.id == EffectId::Direct {
+    if effect.accepts_key_overrides() {
         facts.push((
             "Painted keys",
             Fact::Text(doc.matrix.painted.len().to_string()),
         ));
-        facts.push(("Base colour", Fact::Colour(doc.matrix.base)));
-    } else {
-        match effect.colours {
-            Colours::None => {}
-            Colours::One => facts.push(("Colour", Fact::Colour(state.primary))),
-            Colours::Two => {
-                facts.push(("First colour", Fact::Colour(state.primary)));
-                facts.push(("Second colour", Fact::Colour(state.secondary)));
-            }
-        }
     }
-    if effect.speed {
-        facts.push(("Speed", Fact::Text(format!("{}%", state.speed))));
-    }
-    if effect.direction {
-        let text = match state.direction {
-            Direction::Left => "Left",
-            Direction::Right => "Right",
+    for spec in effect.params() {
+        let fact = match (spec.kind, state.params.value(spec)) {
+            (_, Value::Colour(colour)) => Fact::Colour(colour),
+            (ParamKind::Slider { unit, .. }, Value::Int(n)) => Fact::Text(format!("{n}{unit}")),
+            (ParamKind::Choice { options, .. }, Value::Choice(id)) => Fact::Text(
+                options
+                    .iter()
+                    .find(|o| o.id == id)
+                    .map_or(id, |o| o.label)
+                    .to_owned(),
+            ),
+            (_, Value::Toggle(on)) => Fact::Text(if on { "On" } else { "Off" }.to_owned()),
+            _ => continue,
         };
-        facts.push(("Direction", Fact::Text(text.to_owned())));
+        facts.push((spec.label, fact));
     }
-    if effect.id.combines_with_lightbar() && !doc.lightbar.custom.is_empty() {
+    if effect.accepts_underglow_overrides() && !doc.lightbar.custom.is_empty() {
         let n = doc.lightbar.custom.len();
         facts.push((
             "Underglow",

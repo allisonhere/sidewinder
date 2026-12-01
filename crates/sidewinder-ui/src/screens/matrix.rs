@@ -9,7 +9,7 @@ use egui::{Button, CursorIcon, EventFilter, Id, Key, Modifiers, RichText, Sense,
 use sidewinder_core::{DeviceDef, Rgb, Side};
 
 use super::{Outcome, page};
-use crate::model::{COLOUR_PRESETS, Document, EffectId, MatrixState, info};
+use crate::model::{COLOUR_PRESETS, Document};
 use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette};
 use crate::widgets::{
@@ -17,6 +17,7 @@ use crate::widgets::{
     segmented,
 };
 use egui::TextStyle;
+use sidewinder_engine::EffectId;
 
 const WIDE_FROM: f32 = 900.0;
 const INSPECTOR_WIDTH: f32 = 340.0;
@@ -67,16 +68,37 @@ impl Default for Editor {
     }
 }
 
-/// Undo and redo snapshots of the matrix.
+/// What undo restores: the painted keys and the base colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Snapshot {
+    painted: std::collections::BTreeMap<(u8, u8), Rgb>,
+    base: Rgb,
+}
+
+impl Snapshot {
+    fn of(doc: &Document) -> Self {
+        Self {
+            painted: doc.matrix.painted.clone(),
+            base: doc.base_colour(),
+        }
+    }
+
+    fn restore(self, doc: &mut Document) {
+        doc.matrix.painted = self.painted;
+        doc.set_base_colour(self.base);
+    }
+}
+
+/// Undo and redo snapshots.
 #[derive(Debug, Clone, Default)]
 struct History {
-    undo: Vec<MatrixState>,
-    redo: Vec<MatrixState>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
 }
 
 impl History {
     /// Remember `before` as an undo step and drop the redo branch.
-    fn record(&mut self, before: &MatrixState) {
+    fn record(&mut self, before: &Snapshot) {
         if self.undo.last() != Some(before) {
             self.undo.push(before.clone());
             if self.undo.len() > HISTORY_LIMIT {
@@ -86,20 +108,22 @@ impl History {
         self.redo.clear();
     }
 
-    fn undo(&mut self, current: &mut MatrixState) -> bool {
+    fn undo(&mut self, doc: &mut Document) -> bool {
         match self.undo.pop() {
             Some(previous) => {
-                self.redo.push(std::mem::replace(current, previous));
+                self.redo.push(Snapshot::of(doc));
+                previous.restore(doc);
                 true
             }
             None => false,
         }
     }
 
-    fn redo(&mut self, current: &mut MatrixState) -> bool {
+    fn redo(&mut self, doc: &mut Document) -> bool {
         match self.redo.pop() {
             Some(next) => {
-                self.undo.push(std::mem::replace(current, next));
+                self.undo.push(Snapshot::of(doc));
+                next.restore(doc);
                 true
             }
             None => false,
@@ -172,9 +196,9 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
 
     // Undo and redo work wherever the focus is, as long as the screen is open.
     if ui.input_mut(|input| input.consume_shortcut(&REDO)) {
-        history.redo(&mut doc.matrix);
+        history.redo(doc);
     } else if ui.input_mut(|input| input.consume_shortcut(&UNDO)) {
-        history.undo(&mut doc.matrix);
+        history.undo(doc);
     }
 
     ui.add_space(super::TITLE_TOP);
@@ -225,20 +249,20 @@ fn column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
 }
 
 /// Apply the tool to one key.
-fn apply_tool(doc: &mut MatrixState, editor: &mut Editor, tool: Tool, cell: (u8, u8)) {
+fn apply_tool(doc: &mut Document, editor: &mut Editor, tool: Tool, cell: (u8, u8)) {
     match tool {
         Tool::Paint => {
-            if editor.paint == doc.base {
-                doc.painted.remove(&cell);
+            if editor.paint == doc.base_colour() {
+                doc.matrix.painted.remove(&cell);
             } else {
-                doc.painted.insert(cell, editor.paint);
+                doc.matrix.painted.insert(cell, editor.paint);
             }
         }
         Tool::Erase => {
-            doc.painted.remove(&cell);
+            doc.matrix.painted.remove(&cell);
         }
         Tool::Pick => {
-            editor.paint = doc.colour(cell.0, cell.1);
+            editor.paint = doc.key_colour(cell.0, cell.1);
             editor.tool = Tool::Paint;
         }
     }
@@ -254,23 +278,23 @@ fn canvas(
     roomy: bool,
 ) {
     let p = palette(ui.ctx());
-    if doc.lighting.effect != EffectId::Direct {
+    if doc.lighting.effect != EffectId::DIRECT {
         effect_notice(ui, doc);
         ui.add_space(if roomy { space::MD } else { space::SM });
     }
     card(ui, |ui| {
-        let snapshot = doc.matrix.clone();
-        let lightbar = doc.lightbar.clone();
-        let painted = snapshot.painted.len();
+        let snapshot = doc.clone();
+        let painted = snapshot.matrix.painted.len();
         let preview = KeyboardPreview {
             device,
-            key_colour: &|rect| snapshot.colour(rect.row, rect.key.col),
+            key_colour: &|rect| snapshot.key_colour(rect.row, rect.key.col),
             underglow_colour: &|side: Side, index| {
-                lightbar
+                snapshot
+                    .lightbar
                     .custom
                     .get(&(side, index))
                     .copied()
-                    .unwrap_or(snapshot.base)
+                    .unwrap_or_else(|| snapshot.base_colour())
             },
             brightness: 1.0,
             description: format!(
@@ -304,7 +328,7 @@ fn canvas(
             )
         });
         if pressed && response.hovered() {
-            history.record(&doc.matrix);
+            history.record(&Snapshot::of(doc));
             editor.stroking = true;
             editor.last_cell = None;
             editor.last_pos = None;
@@ -339,7 +363,7 @@ fn canvas(
                 if editor.last_cell == Some(cell) {
                     continue;
                 }
-                apply_tool(&mut doc.matrix, editor, tool, cell);
+                apply_tool(doc, editor, tool, cell);
                 editor.cursor = Some(cell);
                 editor.last_cell = Some(cell);
                 if tool == Tool::Pick {
@@ -382,8 +406,8 @@ fn canvas(
                 let act = ui
                     .input(|input| input.key_pressed(Key::Space) || input.key_pressed(Key::Enter));
                 if act {
-                    history.record(&doc.matrix);
-                    apply_tool(&mut doc.matrix, editor, editor.tool, cell);
+                    history.record(&Snapshot::of(doc));
+                    apply_tool(doc, editor, editor.tool, cell);
                 }
                 editor.cursor = Some(cell);
             }
@@ -395,7 +419,7 @@ fn canvas(
 
         ui.add_space(space::SM);
         let line = match &output.hovered {
-            Some(key) => format!("{}  {}", key.name, doc.matrix.colour(key.row, key.col)),
+            Some(key) => format!("{}  {}", key.name, doc.key_colour(key.row, key.col)),
             None => format!("{painted} of {} keys painted", total_keys(device)),
         };
         ui.label(
@@ -409,7 +433,7 @@ fn canvas(
 /// Painted keys are only sent with the Custom keys effect; say so and offer it.
 fn effect_notice(ui: &mut Ui, doc: &mut Document) {
     let p = palette(ui.ctx());
-    let name = info(doc.lighting.effect).name;
+    let name = doc.lighting.effect.effect().name();
     egui::Frame::new()
         .stroke(egui::Stroke::new(1.0, color(p.border_strong)))
         .corner_radius(egui::CornerRadius::same(crate::theme::tokens::radius::CARD))
@@ -430,7 +454,7 @@ fn effect_notice(ui: &mut Ui, doc: &mut Document) {
                 },
                 |ui| {
                     if ui.button("Use Custom keys").clicked() {
-                        doc.lighting.effect = EffectId::Direct;
+                        doc.lighting.effect = EffectId::DIRECT;
                     }
                 },
             );
@@ -503,14 +527,14 @@ fn inspector(
         ui.add_space(group);
 
         field_label(ui, "Base colour");
-        let before = doc.matrix.base;
+        let before = doc.base_colour();
         let mut base = before;
         if colour_field_named(ui, "base", "Base colour", &mut base, &COLOUR_PRESETS) {
             if base == Rgb::BLACK {
                 editor.warning = Some(BLACK_REFUSED);
             } else {
-                history.record(&doc.matrix);
-                doc.matrix.base = base;
+                history.record(&Snapshot::of(doc));
+                doc.set_base_colour(base);
                 // A painted key that now matches the base is no longer painted.
                 doc.matrix.painted.retain(|_, colour| *colour != base);
                 editor.warning = None;
@@ -534,7 +558,7 @@ fn inspector(
                 .on_disabled_hover_text("Nothing to undo")
                 .clicked()
             {
-                history.undo(&mut doc.matrix);
+                history.undo(doc);
             }
             let redo = ui.add_enabled(!history.redo.is_empty(), Button::new("Redo"));
             if redo
@@ -542,7 +566,7 @@ fn inspector(
                 .on_disabled_hover_text("Nothing to redo")
                 .clicked()
             {
-                history.redo(&mut doc.matrix);
+                history.redo(doc);
             }
         });
         ui.horizontal(|ui| {
@@ -552,8 +576,8 @@ fn inspector(
                 .on_hover_text("Make every key the paint colour")
                 .clicked()
             {
-                history.record(&doc.matrix);
-                doc.matrix.base = editor.paint;
+                history.record(&Snapshot::of(doc));
+                doc.set_base_colour(editor.paint);
                 doc.matrix.painted.clear();
             }
             let clear = ui.add_enabled(has_painted, Button::new("Clear painting"));
@@ -562,7 +586,7 @@ fn inspector(
                 .on_disabled_hover_text("No keys are painted")
                 .clicked()
             {
-                history.record(&doc.matrix);
+                history.record(&Snapshot::of(doc));
                 doc.matrix.painted.clear();
             }
         });
@@ -623,50 +647,60 @@ mod tests {
     #[test]
     fn undo_and_redo_walk_the_history_and_a_new_edit_drops_the_redo_branch() {
         let mut history = History::default();
-        let mut matrix = MatrixState::default();
-        history.record(&matrix);
-        matrix.painted.insert((0, 1), Rgb::new(255, 0, 0));
-        history.record(&matrix);
-        matrix.painted.insert((0, 2), Rgb::new(0, 255, 0));
+        let mut doc = Document::default();
+        history.record(&Snapshot::of(&doc));
+        doc.matrix.painted.insert((0, 1), Rgb::new(255, 0, 0));
+        history.record(&Snapshot::of(&doc));
+        doc.matrix.painted.insert((0, 2), Rgb::new(0, 255, 0));
 
-        assert!(history.undo(&mut matrix));
-        assert_eq!(matrix.painted.len(), 1);
-        assert!(history.undo(&mut matrix));
-        assert!(matrix.painted.is_empty());
-        assert!(!history.undo(&mut matrix));
-        assert!(history.redo(&mut matrix));
-        assert_eq!(matrix.painted.len(), 1);
+        assert!(history.undo(&mut doc));
+        assert_eq!(doc.matrix.painted.len(), 1);
+        assert!(history.undo(&mut doc));
+        assert!(doc.matrix.painted.is_empty());
+        assert!(!history.undo(&mut doc));
+        assert!(history.redo(&mut doc));
+        assert_eq!(doc.matrix.painted.len(), 1);
 
-        history.record(&matrix);
-        assert!(
-            !history.redo(&mut matrix),
-            "a new edit ends the redo branch"
-        );
+        history.record(&Snapshot::of(&doc));
+        assert!(!history.redo(&mut doc), "a new edit ends the redo branch");
+    }
+
+    #[test]
+    fn undo_restores_the_base_colour_too() {
+        let mut history = History::default();
+        let mut doc = Document::default();
+        let original = doc.base_colour();
+        history.record(&Snapshot::of(&doc));
+        doc.set_base_colour(Rgb::new(1, 2, 3));
+        assert!(history.undo(&mut doc));
+        assert_eq!(doc.base_colour(), original);
+        assert!(history.redo(&mut doc));
+        assert_eq!(doc.base_colour(), Rgb::new(1, 2, 3));
     }
 
     #[test]
     fn painting_the_base_colour_unpaints_the_key() {
-        let mut matrix = MatrixState::default();
+        let mut doc = Document::default();
         let mut editor = Editor {
             paint: Rgb::new(255, 0, 0),
             ..Editor::default()
         };
-        apply_tool(&mut matrix, &mut editor, Tool::Paint, (0, 1));
-        assert_eq!(matrix.colour(0, 1), Rgb::new(255, 0, 0));
-        editor.paint = matrix.base;
-        apply_tool(&mut matrix, &mut editor, Tool::Paint, (0, 1));
-        assert!(matrix.painted.is_empty());
+        apply_tool(&mut doc, &mut editor, Tool::Paint, (0, 1));
+        assert_eq!(doc.key_colour(0, 1), Rgb::new(255, 0, 0));
+        editor.paint = doc.base_colour();
+        apply_tool(&mut doc, &mut editor, Tool::Paint, (0, 1));
+        assert!(doc.matrix.painted.is_empty());
     }
 
     #[test]
     fn picking_takes_the_key_colour_and_switches_back_to_paint() {
-        let mut matrix = MatrixState::default();
-        matrix.painted.insert((1, 1), Rgb::new(10, 20, 30));
+        let mut doc = Document::default();
+        doc.matrix.painted.insert((1, 1), Rgb::new(10, 20, 30));
         let mut editor = Editor {
             tool: Tool::Pick,
             ..Editor::default()
         };
-        apply_tool(&mut matrix, &mut editor, Tool::Pick, (1, 1));
+        apply_tool(&mut doc, &mut editor, Tool::Pick, (1, 1));
         assert_eq!(editor.paint, Rgb::new(10, 20, 30));
         assert_eq!(editor.tool, Tool::Paint);
     }

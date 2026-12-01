@@ -10,7 +10,8 @@ use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use sidewinder_core::Rgb;
-use sidewinder_ui::model::{EffectId, MIN_BRIGHTNESS};
+use sidewinder_engine::EffectId;
+use sidewinder_ui::model::MIN_BRIGHTNESS;
 use sidewinder_ui::theme::{AccentChoice, ThemeInput};
 use sidewinder_ui::{App, Screen};
 
@@ -118,11 +119,11 @@ fn using_a_profile_loads_it_and_sends_it_to_the_keyboard() {
     pick(&mut h, "Focus Wave");
     click_button(&mut h, "Use profile");
 
-    let draft = *h.state().draft();
-    assert_eq!(draft.effect, EffectId::Wave);
+    let draft = h.state().draft().clone();
+    assert_eq!(draft.effect, EffectId::WAVE);
     assert_eq!(draft.brightness, 55);
-    assert_eq!(draft.speed, 56);
-    assert_eq!(h.state().applied().effect, EffectId::Wave, "it was applied");
+    assert_eq!(common::speed(&draft), 56);
+    assert_eq!(h.state().applied().effect, EffectId::WAVE, "it was applied");
     assert!(has_text(&h, "Applied (design preview"));
 }
 
@@ -161,7 +162,7 @@ fn using_a_profile_warns_when_it_would_replace_unapplied_changes() {
     let mut h = open_profiles();
     let warning = "replaces the changes you have not applied";
     assert!(!has_text(&h, warning), "nothing to lose yet");
-    h.state_mut().draft_mut().effect = EffectId::Starlight;
+    h.state_mut().draft_mut().effect = EffectId::STARLIGHT;
     h.run();
     assert!(has_text(&h, warning));
 }
@@ -171,9 +172,9 @@ fn saving_stores_the_draft_as_a_new_profile_at_the_end_and_selects_it() {
     let mut h = open_profiles();
     {
         let draft = h.state_mut().draft_mut();
-        draft.effect = EffectId::Starlight;
+        draft.effect = EffectId::STARLIGHT;
         draft.brightness = 80;
-        draft.primary = Rgb::new(1, 2, 3);
+        common::set_primary(draft, Rgb::new(1, 2, 3));
     }
     h.run();
     save_as(&mut h, "  Game night  ");
@@ -249,7 +250,7 @@ fn a_saved_profile_can_never_be_dim_or_black() {
     {
         let draft = h.state_mut().draft_mut();
         draft.brightness = 5;
-        draft.primary = Rgb::BLACK;
+        common::set_primary(draft, Rgb::BLACK);
     }
     h.run();
     save_as(&mut h, "Too dark");
@@ -258,7 +259,7 @@ fn a_saved_profile_can_never_be_dim_or_black() {
     click_button(&mut h, "Use profile");
     let draft = h.state().draft();
     assert_eq!(draft.brightness, MIN_BRIGHTNESS);
-    assert_ne!(draft.primary, Rgb::BLACK);
+    assert_ne!(common::primary(draft), Rgb::BLACK);
 }
 
 #[test]
@@ -451,7 +452,7 @@ fn updating_from_current_settings_can_be_undone() {
     let mut h = open_profiles();
     {
         let draft = h.state_mut().draft_mut();
-        draft.effect = EffectId::Wave;
+        draft.effect = EffectId::WAVE;
         draft.brightness = 90;
     }
     h.run();
@@ -497,7 +498,7 @@ fn a_profile_with_custom_underglow_says_so() {
     assert!(has_text(&h, "Custom, 1 LED"));
 
     // A firmware effect runs the whole board, so it carries no custom LEDs.
-    h.state_mut().draft_mut().effect = EffectId::Wave;
+    h.state_mut().draft_mut().effect = EffectId::WAVE;
     h.run();
     save_as(&mut h, "Waving");
     assert!(!has_text(&h, "Custom, 1 LED"));
@@ -514,7 +515,7 @@ fn the_screen_fits_without_scrolling_at_common_sizes() {
     }
 
     // Two colours and a speed make the tallest facts.
-    h.state_mut().draft_mut().effect = EffectId::Starlight;
+    h.state_mut().draft_mut().effect = EffectId::STARLIGHT;
     h.run();
     save_as(&mut h, "Starry");
     assert_fits(&mut h, "Starlight profile");

@@ -75,7 +75,7 @@ fn render(
 #[ignore = "renders PNGs for review and needs a graphics adapter"]
 fn render_for_review() {
     use egui_kittest::kittest::Queryable;
-    use sidewinder_ui::model::EffectId;
+    use sidewinder_engine::EffectId;
 
     let wide = egui::vec2(1180.0, 760.0);
     let min = egui::vec2(960.0, 640.0);
@@ -110,7 +110,7 @@ fn render_for_review() {
         theme,
         wide,
         1.0,
-        |app| app.draft_mut().effect = EffectId::Wave,
+        |app| app.draft_mut().effect = EffectId::WAVE,
         |_| {},
     );
     render(
@@ -160,7 +160,7 @@ fn render_for_review() {
         AccentChoice::Custom("#ffd166".parse().unwrap()),
         wide,
         1.0,
-        |app| app.draft_mut().effect = EffectId::Wave,
+        |app| app.draft_mut().effect = EffectId::WAVE,
         |_| {},
     );
     render(
@@ -169,7 +169,7 @@ fn render_for_review() {
         theme,
         egui::vec2(1280.0, 720.0),
         1.0,
-        |app| app.draft_mut().effect = EffectId::Starlight,
+        |app| app.draft_mut().effect = EffectId::STARLIGHT,
         |_| {},
     );
     render(
@@ -187,7 +187,7 @@ fn render_for_review() {
         theme,
         egui::vec2(1280.0, 1024.0),
         1.0,
-        |app| app.draft_mut().effect = EffectId::Starlight,
+        |app| app.draft_mut().effect = EffectId::STARLIGHT,
         |_| {},
     );
     render(
@@ -196,7 +196,7 @@ fn render_for_review() {
         theme,
         egui::vec2(1920.0, 1080.0),
         1.0,
-        |app| app.draft_mut().effect = EffectId::Wave,
+        |app| app.draft_mut().effect = EffectId::WAVE,
         |_| {},
     );
     render(
@@ -206,6 +206,15 @@ fn render_for_review() {
         egui::vec2(1264.0, 691.0),
         1.0,
         |_| {},
+        |_| {},
+    );
+    render(
+        "dark-rainbow",
+        azure_glow(),
+        theme,
+        wide,
+        1.0,
+        |app| app.draft_mut().effect = EffectId::VERTICAL_RAINBOW,
         |_| {},
     );
 }

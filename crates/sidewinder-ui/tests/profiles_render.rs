@@ -11,7 +11,7 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use sidewinder_ui::model::EffectId;
+use sidewinder_engine::EffectId;
 use sidewinder_ui::theme::{AccentChoice, ThemeInput};
 use sidewinder_ui::{App, Screen};
 
@@ -115,7 +115,7 @@ fn render_profiles_for_review() {
 
     // Update from the draft, with the undo in the title row.
     let mut h = open(size, theme);
-    h.state_mut().draft_mut().effect = EffectId::Wave;
+    h.state_mut().draft_mut().effect = EffectId::WAVE;
     h.state_mut().draft_mut().brightness = 90;
     h.run();
     h.get_by_label("Update from current settings").click();

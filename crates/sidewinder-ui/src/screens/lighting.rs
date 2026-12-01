@@ -3,19 +3,17 @@
 //! the controls for the chosen effect.
 
 use egui::{Align, Layout, RichText, TextStyle, Ui, Vec2};
-use sidewinder_core::DeviceDef;
+use sidewinder_core::{DeviceDef, Rgb};
+use sidewinder_engine::{Kind, ParamKind, ParamSpec, Params, Value, all};
 
 use super::{Outcome, page};
-use crate::model::{
-    COLOUR_PRESETS, Colours, Direction, Document, EFFECTS, EffectId, EffectKind, LightingState,
-    MIN_BRIGHTNESS, info,
-};
-use crate::preview::card_stops;
+use crate::model::{COLOUR_PRESETS, Document, MIN_BRIGHTNESS};
+use crate::preview::{card_stops, layout};
 use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette};
 use crate::widgets::{
-    ChipTone, card, chip, colour_field, document_preview, effect_card, section_label, segmented,
-    slider,
+    ChipTone, card, chip, colour_field_named, document_preview, effect_card, section_label,
+    segmented, slider,
 };
 
 /// From this content width the inspector sits in its own column beside the
@@ -70,11 +68,9 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
             column(ui, left, |ui| {
                 preview(ui, device, doc, unit);
                 ui.add_space(gap);
-                effects(ui, &mut doc.lighting, roomy);
+                effects(ui, device, doc, roomy);
             });
-            column(ui, INSPECTOR_WIDTH, |ui| {
-                inspector(ui, &mut doc.lighting, roomy)
-            });
+            column(ui, INSPECTOR_WIDTH, |ui| inspector(ui, doc, roomy));
         });
     } else {
         preview(ui, device, doc, unit);
@@ -83,15 +79,13 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
             let left = available - NARROW_INSPECTOR_WIDTH - gap;
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                column(ui, left, |ui| effects(ui, &mut doc.lighting, roomy));
-                column(ui, NARROW_INSPECTOR_WIDTH, |ui| {
-                    inspector(ui, &mut doc.lighting, roomy)
-                });
+                column(ui, left, |ui| effects(ui, device, doc, roomy));
+                column(ui, NARROW_INSPECTOR_WIDTH, |ui| inspector(ui, doc, roomy));
             });
         } else {
-            effects(ui, &mut doc.lighting, roomy);
+            effects(ui, device, doc, roomy);
             ui.add_space(gap);
-            inspector(ui, &mut doc.lighting, roomy);
+            inspector(ui, doc, roomy);
         }
     }
     ui.add_space(super::PAGE_BOTTOM);
@@ -103,22 +97,22 @@ fn preview(ui: &mut Ui, device: &DeviceDef, doc: &Document, max_unit: f32) {
     });
 }
 
-fn effects(ui: &mut Ui, state: &mut LightingState, roomy: bool) {
+fn effects(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, roomy: bool) {
     section_label(ui, "Effect");
     ui.add_space(space::XS);
     let gap = space::SM;
     let available = ui.available_width();
     let columns = (((available + gap) / (CARD_MIN_WIDTH + gap)).floor() as usize).max(1);
     let width = (available - gap * (columns as f32 - 1.0)) / columns as f32;
-    let snapshot = *state;
-    for row in EFFECTS.chunks(columns) {
+    let layout = layout(ui.ctx(), device);
+    for row in all().chunks(columns) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for effect in row {
-                let selected = state.effect == effect.id;
-                let stops = card_stops(&snapshot, effect.id);
+            for &effect in row {
+                let selected = doc.lighting.effect == effect.id();
+                let stops = card_stops(&layout, effect, &doc.lighting.params);
                 if effect_card(ui, width, effect, selected, &stops, roomy).clicked() {
-                    state.effect = effect.id;
+                    doc.lighting.effect = effect.id();
                 }
             }
         });
@@ -150,17 +144,92 @@ fn caption(ui: &mut Ui, text: &str) {
     );
 }
 
-fn inspector(ui: &mut Ui, state: &mut LightingState, roomy: bool) {
-    let effect = info(state.effect);
+/// The control for one parameter, built from its spec.
+fn param_control(ui: &mut Ui, params: &mut Params, spec: &ParamSpec) {
+    let p = palette(ui.ctx());
+    match (spec.kind, params.value(spec)) {
+        (ParamKind::Colour { .. }, Value::Colour(mut colour)) => {
+            field_label(ui, spec.label, None);
+            let warning_id = ui.id().with(("black-refused", spec.id));
+            let before = colour;
+            if colour_field_named(ui, spec.id, spec.label, &mut colour, &COLOUR_PRESETS) {
+                let refused = colour == Rgb::BLACK;
+                ui.data_mut(|data| data.insert_temp(warning_id, refused));
+                if !refused {
+                    params.set(spec.id, Value::Colour(colour));
+                } else {
+                    colour = before;
+                }
+            }
+            let _ = colour;
+            if ui
+                .data(|data| data.get_temp::<bool>(warning_id))
+                .unwrap_or(false)
+            {
+                ui.label(
+                    RichText::new("Black would turn the keys off. Pick a visible colour.")
+                        .size(size::CAPTION)
+                        .color(color(p.error)),
+                );
+            }
+        }
+        (ParamKind::Slider { min, max, unit, .. }, Value::Int(value)) => {
+            field_label(ui, spec.label, Some(format!("{value}{unit}")));
+            let mut number = value as f32;
+            if slider(
+                ui,
+                spec.id,
+                &mut number,
+                min as f32..=max as f32,
+                None,
+                spec.label,
+            )
+            .changed()
+            {
+                params.set(spec.id, Value::Int(number.round() as i32));
+            }
+        }
+        (ParamKind::Choice { options, .. }, Value::Choice(current)) => {
+            let mut chosen = current;
+            egui::Sides::new().show(
+                ui,
+                |ui| {
+                    ui.label(
+                        RichText::new(spec.label)
+                            .size(size::BODY)
+                            .color(color(p.text)),
+                    );
+                },
+                |ui| {
+                    let choices: Vec<(&'static str, &str)> =
+                        options.iter().map(|o| (o.id, o.label)).collect();
+                    segmented(ui, spec.id, &mut chosen, &choices);
+                },
+            );
+            if chosen != current {
+                params.set(spec.id, Value::Choice(chosen));
+            }
+        }
+        (ParamKind::Toggle { .. }, Value::Toggle(mut on)) => {
+            if ui.checkbox(&mut on, spec.label).changed() {
+                params.set(spec.id, Value::Toggle(on));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn inspector(ui: &mut Ui, doc: &mut Document, roomy: bool) {
+    let effect = doc.lighting.effect.effect();
     let group = if roomy { space::LG } else { space::MD };
     card(ui, |ui| {
         egui::Sides::new().shrink_left().truncate().show(
             ui,
-            |ui| section_label(ui, effect.name),
+            |ui| section_label(ui, effect.name()),
             |ui| {
-                let (text, tip) = match effect.kind {
-                    EffectKind::Firmware => ("Firmware", "Runs on the keyboard itself."),
-                    EffectKind::Software => (
+                let (text, tip) = match effect.kind() {
+                    Kind::Firmware => ("Firmware", "Runs on the keyboard itself."),
+                    Kind::Software => (
                         "Software",
                         "Sidewinder computes each frame and streams it to the keyboard.",
                     ),
@@ -168,30 +237,27 @@ fn inspector(ui: &mut Ui, state: &mut LightingState, roomy: bool) {
                 chip(ui, text, ChipTone::Neutral).on_hover_text(tip);
             },
         );
-        caption(ui, effect.blurb);
+        caption(ui, effect.blurb());
         ui.add_space(group);
 
-        if effect.id == EffectId::Direct {
-            caption(ui, "Key colours are painted in the Matrix tab.");
+        if effect.accepts_key_overrides() {
+            caption(ui, "Paint individual keys in the Matrix tab.");
             ui.add_space(group);
-        } else if effect.colours != Colours::None {
-            let first = if effect.colours == Colours::Two {
-                "First colour"
-            } else {
-                "Colour"
-            };
-            field_label(ui, first, None);
-            colour_field(ui, "primary", &mut state.primary, &COLOUR_PRESETS);
-            ui.add_space(group);
-            if effect.colours == Colours::Two {
-                field_label(ui, "Second colour", None);
-                colour_field(ui, "secondary", &mut state.secondary, &COLOUR_PRESETS);
-                ui.add_space(group);
-            }
         }
 
-        field_label(ui, "Brightness", Some(format!("{}%", state.brightness)));
-        let mut brightness = f32::from(state.brightness);
+        let specs = effect.params();
+        let is_colour = |spec: &&ParamSpec| matches!(spec.kind, ParamKind::Colour { .. });
+        for spec in specs.iter().filter(is_colour) {
+            param_control(ui, &mut doc.lighting.params, spec);
+            ui.add_space(group);
+        }
+
+        field_label(
+            ui,
+            "Brightness",
+            Some(format!("{}%", doc.lighting.brightness)),
+        );
+        let mut brightness = f32::from(doc.lighting.brightness);
         let floor = Some(f32::from(MIN_BRIGHTNESS));
         if slider(
             ui,
@@ -203,43 +269,16 @@ fn inspector(ui: &mut Ui, state: &mut LightingState, roomy: bool) {
         )
         .changed()
         {
-            state.brightness = brightness.round() as u8;
+            doc.lighting.brightness = brightness.round() as u8;
         }
         caption(
             ui,
             &format!("The lowest setting is {MIN_BRIGHTNESS}% so the keys stay visible."),
         );
 
-        if effect.speed {
+        for spec in specs.iter().filter(|spec| !is_colour(spec)) {
             ui.add_space(group);
-            field_label(ui, "Speed", Some(format!("{}%", state.speed)));
-            let mut speed = f32::from(state.speed);
-            if slider(ui, "speed", &mut speed, 1.0..=100.0, None, "Speed").changed() {
-                state.speed = speed.round() as u8;
-            }
-        }
-
-        if effect.direction {
-            ui.add_space(group);
-            let p = palette(ui.ctx());
-            egui::Sides::new().show(
-                ui,
-                |ui| {
-                    ui.label(
-                        RichText::new("Direction")
-                            .size(size::BODY)
-                            .color(color(p.text)),
-                    );
-                },
-                |ui| {
-                    segmented(
-                        ui,
-                        "direction",
-                        &mut state.direction,
-                        &[(Direction::Left, "Left"), (Direction::Right, "Right")],
-                    );
-                },
-            );
+            param_control(ui, &mut doc.lighting.params, spec);
         }
     });
 }

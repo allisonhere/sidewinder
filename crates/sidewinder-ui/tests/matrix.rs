@@ -8,7 +8,8 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2};
 use egui_kittest::kittest::Queryable;
 use sidewinder_core::Rgb;
-use sidewinder_ui::model::{COLOUR_PRESETS, EffectId};
+use sidewinder_engine::EffectId;
+use sidewinder_ui::model::COLOUR_PRESETS;
 use sidewinder_ui::{App, Screen};
 
 use common::{FIT_SIZES, harness, harness_with};
@@ -17,7 +18,7 @@ use sidewinder_ui::theme::{AccentChoice, ThemeInput};
 fn matrix_harness() -> egui_kittest::Harness<'static, App> {
     let mut h = harness();
     h.state_mut().open(Screen::Matrix);
-    h.state_mut().draft_mut().effect = EffectId::Direct;
+    h.state_mut().draft_mut().effect = EffectId::DIRECT;
     h.run();
     h
 }
@@ -45,7 +46,7 @@ fn space_paints_the_key_under_the_keyboard_cursor_and_arrows_move_it() {
     h.key_press(Key::Space);
     h.run();
     assert_eq!(painted(&h), vec![(0, 1)], "the cursor starts on Esc");
-    assert_eq!(h.state().document().matrix.colour(0, 1), COLOUR_PRESETS[0]);
+    assert_eq!(h.state().document().key_colour(0, 1), COLOUR_PRESETS[0]);
 
     h.key_press(Key::ArrowRight);
     h.run();
@@ -110,7 +111,7 @@ fn clicking_and_dragging_paint_keys_with_the_chosen_colour() {
     );
     for cell in cells {
         assert_eq!(
-            h.state().document().matrix.colour(cell.0, cell.1),
+            h.state().document().key_colour(cell.0, cell.1),
             Rgb::new(0xff, 0x37, 0x5f)
         );
     }
@@ -137,7 +138,7 @@ fn black_is_refused_as_a_paint_colour() {
     focus_canvas(&mut h);
     h.key_press(Key::Space);
     h.run();
-    assert_ne!(h.state().document().matrix.colour(0, 1), Rgb::BLACK);
+    assert_ne!(h.state().document().key_colour(0, 1), Rgb::BLACK);
 }
 
 #[test]
@@ -157,12 +158,18 @@ fn fill_all_sets_the_base_and_clear_painting_returns_painted_keys_to_it() {
     h.run();
     h.get_by_label("Fill all keys").click();
     h.run();
-    assert_eq!(h.state().document().matrix.base, Rgb::new(0x44, 0xff, 0x88));
+    assert_eq!(
+        h.state().document().base_colour(),
+        Rgb::new(0x44, 0xff, 0x88)
+    );
     assert!(painted(&h).is_empty());
     // Undo brings the old base back.
     h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     h.run();
-    assert_ne!(h.state().document().matrix.base, Rgb::new(0x44, 0xff, 0x88));
+    assert_ne!(
+        h.state().document().base_colour(),
+        Rgb::new(0x44, 0xff, 0x88)
+    );
 }
 
 #[test]
@@ -170,7 +177,7 @@ fn painted_keys_are_only_sent_with_custom_keys_and_the_screen_offers_it() {
     let mut h = harness();
     h.state_mut().open(Screen::Matrix);
     h.run();
-    assert_eq!(h.state().draft().effect, EffectId::Static);
+    assert_eq!(h.state().draft().effect, EffectId::STATIC);
     assert!(
         h.query_by_label_contains("Painted keys are only sent with Custom keys")
             .is_some()
@@ -178,7 +185,7 @@ fn painted_keys_are_only_sent_with_custom_keys_and_the_screen_offers_it() {
 
     h.get_by_label("Use Custom keys").click();
     h.run();
-    assert_eq!(h.state().draft().effect, EffectId::Direct);
+    assert_eq!(h.state().draft().effect, EffectId::DIRECT);
     assert!(
         h.query_by_label_contains("Painted keys are only sent with Custom keys")
             .is_none()
@@ -188,7 +195,7 @@ fn painted_keys_are_only_sent_with_custom_keys_and_the_screen_offers_it() {
 #[test]
 fn fits_without_scrolling_at_common_desktop_sizes() {
     for (width, height) in FIT_SIZES {
-        for effect in [EffectId::Direct, EffectId::Wave] {
+        for effect in [EffectId::DIRECT, EffectId::WAVE] {
             let mut h = harness_with(
                 Vec2::new(width, height),
                 ThemeInput::FALLBACK_DARK,

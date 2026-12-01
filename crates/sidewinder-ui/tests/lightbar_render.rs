@@ -12,7 +12,8 @@ use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use sidewinder_core::{Rgb, Side};
-use sidewinder_ui::model::{COLOUR_PRESETS, EffectId};
+use sidewinder_engine::EffectId;
+use sidewinder_ui::model::COLOUR_PRESETS;
 use sidewinder_ui::theme::{AccentChoice, ThemeInput};
 use sidewinder_ui::{App, Screen};
 
@@ -52,7 +53,7 @@ fn render_for_review() {
         }
 
         let mut h = open(Vec2::new(1280.0, 720.0), theme);
-        h.state_mut().draft_mut().effect = EffectId::Wave;
+        h.state_mut().draft_mut().effect = EffectId::WAVE;
         h.run();
         select(&mut h, &["Left LED 1", "Left LED 2"]);
         common::save_png(&mut h, &format!("lightbar-{name}-notice"));

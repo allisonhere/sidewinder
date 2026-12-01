@@ -7,8 +7,8 @@ mod common;
 
 use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
+use sidewinder_engine::EffectId;
 use sidewinder_ui::Screen;
-use sidewinder_ui::model::EffectId;
 use sidewinder_ui::theme::AccentChoice;
 
 use common::{azure_glow, harness_with, latte, save_png};
@@ -20,7 +20,7 @@ fn render_matrix_for_review() {
         for (w, h_px) in [(1280.0, 720.0), (1280.0, 1024.0)] {
             let mut h = harness_with(Vec2::new(w, h_px), theme, AccentChoice::Theme);
             h.state_mut().open(Screen::Matrix);
-            h.state_mut().draft_mut().effect = EffectId::Direct;
+            h.state_mut().draft_mut().effect = EffectId::DIRECT;
             h.run();
             // Paint a few keys so the editor shows real work.
             h.get_by_label_contains("Keyboard editor").focus();

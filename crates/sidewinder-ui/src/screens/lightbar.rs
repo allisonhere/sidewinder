@@ -6,7 +6,7 @@
 //! recorded. The selection is interface state and lives in egui memory; the
 //! colours live in the shared document.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{
     Align, Align2, Button, CornerRadius, EventFilter, FontId, Id, Key, KeyboardShortcut, Layout,
@@ -16,8 +16,8 @@ use egui::{
 use sidewinder_core::{DeviceDef, Rgb, Side};
 
 use super::Outcome;
-use crate::model::{COLOUR_PRESETS, Document, info};
-use crate::preview::underglow_colour;
+use crate::model::{COLOUR_PRESETS, Document};
+use crate::preview::effect_underglow_colour;
 use crate::theme::oklab::{contrast, mix};
 use crate::theme::tokens::{radius, size, space};
 use crate::theme::{color, palette, semibold};
@@ -128,10 +128,28 @@ impl View {
 }
 
 /// What the document says about one LED.
-fn displayed(doc: &Document, led: Led) -> (Rgb, bool) {
+/// What each underglow LED would show if it followed the effect, computed once
+/// per frame in [`content`] and read by [`displayed`].
+type EffectColours = BTreeMap<Led, Rgb>;
+
+fn effect_colours_id() -> egui::Id {
+    egui::Id::new("lightbar-effect-colours")
+}
+
+/// The colour of an LED as shown, and whether it is a custom colour (not the
+/// effect's own).
+fn displayed(ui: &Ui, doc: &Document, led: Led) -> (Rgb, bool) {
     match doc.lightbar.custom.get(&led) {
         Some(&colour) => (colour, true),
-        None => (underglow_colour(&doc.lighting, led.0, led.1), false),
+        None => {
+            let colours = ui.data(|data| data.get_temp::<EffectColours>(effect_colours_id()));
+            (
+                colours
+                    .and_then(|c| c.get(&led).copied())
+                    .unwrap_or(Rgb::BLACK),
+                false,
+            )
+        }
     }
 }
 
@@ -229,6 +247,19 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
     );
     ui.add_space(super::TITLE_GAP);
 
+    let effect_colours: EffectColours = device
+        .underglow
+        .iter()
+        .map(|led| {
+            let key = (led.side, led.index);
+            (
+                key,
+                effect_underglow_colour(ui.ctx(), device, doc, led.side, led.index),
+            )
+        })
+        .collect();
+    ui.data_mut(|data| data.insert_temp(effect_colours_id(), effect_colours));
+
     let strips = strips_of(device);
     if strips.is_empty() {
         card(ui, |ui| {
@@ -246,7 +277,7 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
 
     let roomy = viewport_height >= ROOMY_FROM;
     let gap = if roomy { space::XL } else { space::LG };
-    if !doc.lighting.effect.combines_with_lightbar() {
+    if !doc.lighting.effect.effect().accepts_underglow_overrides() {
         notice(ui, doc);
         ui.add_space(gap);
     }
@@ -277,7 +308,7 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
 /// Say, without alarm, that the current effect hides these colours.
 fn notice(ui: &mut Ui, doc: &Document) {
     let p = palette(ui.ctx());
-    let effect = info(doc.lighting.effect).name;
+    let effect = doc.lighting.effect.effect().name();
     egui::Frame::new()
         .fill(color(p.accent_subtle))
         .stroke(Stroke::new(1.0, color(p.border)))
@@ -573,7 +604,7 @@ fn segments(
         }
 
         let selected = view.selection.contains(&led);
-        let (colour, custom) = displayed(doc, led);
+        let (colour, custom) = displayed(ui, doc, led);
         let name = format!("{} LED {}", side_name(strip.side), index + 1);
         let state = if custom {
             colour.to_string()
@@ -855,7 +886,7 @@ fn colour_panel(ui: &mut Ui, doc: &mut Document, strips: &[Strip], view: &mut Vi
         // says when the selection is not uniform.
         let shown = chosen
             .first()
-            .map_or(doc.lighting.primary, |&led| displayed(doc, led).0);
+            .map_or(doc.base_colour(), |&led| displayed(ui, doc, led).0);
         let mut value = shown;
         let changed = ui
             .add_enabled_ui(!empty, |ui| {

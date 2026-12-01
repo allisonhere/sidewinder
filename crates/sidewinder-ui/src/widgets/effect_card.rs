@@ -6,9 +6,9 @@ use egui::{
 use sidewinder_core::Rgb;
 
 use super::paint_focus;
-use crate::model::EffectInfo;
 use crate::theme::tokens::{radius, size, space};
 use crate::theme::{color, palette, semibold};
+use sidewinder_engine::Effect;
 
 /// Card heights: compact (name and colour strip) and roomy (adds the blurb).
 const COMPACT_HEIGHT: f32 = 64.0;
@@ -20,7 +20,7 @@ const ROOMY_HEIGHT: f32 = 96.0;
 pub fn effect_card(
     ui: &mut Ui,
     width: f32,
-    info: &EffectInfo,
+    effect: &dyn Effect,
     selected: bool,
     stops: &[Rgb],
     roomy: bool,
@@ -35,7 +35,7 @@ pub fn effect_card(
             WidgetType::RadioButton,
             ui.is_enabled(),
             selected,
-            info.name,
+            effect.name(),
         )
     });
 
@@ -69,13 +69,13 @@ pub fn effect_card(
     painter.text(
         inner.left_top(),
         Align2::LEFT_TOP,
-        info.name,
+        effect.name(),
         semibold(size::BODY),
         color(p.text),
     );
     if roomy {
         let galley = painter.layout(
-            info.blurb.to_owned(),
+            effect.blurb().to_owned(),
             egui::FontId::proportional(size::CAPTION),
             color(p.text_muted),
             inner.width(),

@@ -2886,6 +2886,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sidewinder-engine"
+version = "0.1.0"
+dependencies = [
+ "sidewinder-core",
+ "sidewinder-devices",
+]
+
+[[package]]
 name = "sidewinder-ui"
 version = "0.1.0"
 dependencies = [
@@ -2895,6 +2903,7 @@ dependencies = [
  "serde",
  "sidewinder-core",
  "sidewinder-devices",
+ "sidewinder-engine",
  "toml",
 ]
 

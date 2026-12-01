@@ -10,7 +10,8 @@ use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use sidewinder_core::{Rgb, Side};
-use sidewinder_ui::model::{COLOUR_PRESETS, EFFECTS, EffectId};
+use sidewinder_engine::{EffectId, all};
+use sidewinder_ui::model::COLOUR_PRESETS;
 use sidewinder_ui::theme::ThemeInput;
 use sidewinder_ui::{App, Screen};
 
@@ -403,7 +404,7 @@ fn the_notice_names_the_effect_only_when_it_hides_custom_underglow() {
     let mut h = lightbar();
     assert!(h.query_by_label_contains("runs the whole board").is_none());
 
-    h.state_mut().draft_mut().effect = EffectId::Wave;
+    h.state_mut().draft_mut().effect = EffectId::WAVE;
     h.run();
     assert!(h.query_by_label("Wave runs the whole board").is_some());
     assert!(
@@ -416,7 +417,7 @@ fn the_notice_names_the_effect_only_when_it_hides_custom_underglow() {
     pick_preset(&mut h, COLOUR_PRESETS[0]);
     assert_eq!(custom(&h).len(), 1);
 
-    h.state_mut().draft_mut().effect = EffectId::Direct;
+    h.state_mut().draft_mut().effect = EffectId::DIRECT;
     h.run();
     assert!(h.query_by_label_contains("runs the whole board").is_none());
 }
@@ -467,14 +468,14 @@ fn every_state_fits_without_scrolling_at_common_desktop_sizes() {
         };
         check(&h, "empty selection");
 
-        for effect in EFFECTS {
-            h.state_mut().draft_mut().effect = effect.id;
+        for effect in all() {
+            h.state_mut().draft_mut().effect = effect.id();
             h.run();
-            check(&h, effect.name);
+            check(&h, effect.name());
         }
         // The tallest page: a notice, a selection with mixed colours, the
         // mirror option and the black message.
-        h.state_mut().draft_mut().effect = EffectId::Wave;
+        h.state_mut().draft_mut().effect = EffectId::WAVE;
         h.state_mut()
             .document_mut()
             .lightbar

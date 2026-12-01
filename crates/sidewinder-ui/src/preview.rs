@@ -1,156 +1,103 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! A still frame of what an effect looks like, for the on-screen keyboard and
-//! the effect cards. This is a stand-in: phase 3 replaces it with the shared
-//! effect engine so the preview matches the daemon exactly.
+//! Connects the engine to the screens: a cached layout per device and the frame
+//! the keyboard would show right now, so every preview is exactly what the
+//! daemon will send.
 
-use sidewinder_core::{Rgb, Side};
+use std::sync::Arc;
+use std::time::Duration;
 
-use crate::model::{Direction, EffectId, LightingState};
-use crate::theme::oklab::{Oklch, mix};
+use egui::{Context, Id};
+use sidewinder_core::{DeviceDef, Rgb};
+use sidewinder_engine::{Effect, Frame, Layout, Params, RenderContext, compose};
 
-fn hue(degrees: f32) -> Rgb {
-    Oklch {
-        l: 0.78,
-        c: 0.15,
-        h: degrees.rem_euclid(360.0),
-    }
-    .to_rgb()
-}
+use crate::model::Document;
 
-/// A cheap deterministic hash in 0..1, so the same key always sparkles.
-fn scatter(row: u8, col: u8) -> f32 {
-    let n = u32::from(row).wrapping_mul(73_856_093) ^ u32::from(col).wrapping_mul(19_349_663);
-    f32::from((n.wrapping_mul(2_654_435_761) >> 24) as u8) / 255.0
-}
+/// Preview frame rate while something is animating.
+const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+/// The moment shown when animation is off: a representative still frame.
+const STILL_TIME: f32 = 1.3;
 
-/// Colour of one key. `x` is its horizontal position as 0..1 across the board.
+/// The engine layout of a device, built once per device and kept in egui memory.
 #[must_use]
-pub fn key_colour(state: &LightingState, row: u8, col: u8, x: f32, label: &str) -> Rgb {
-    match state.effect {
-        EffectId::Static | EffectId::Breathing | EffectId::Direct => state.primary,
-        EffectId::Spectrum => hue(215.0),
-        EffectId::Wave => {
-            let along = if state.direction == Direction::Right {
-                x
-            } else {
-                1.0 - x
-            };
-            hue(along * 300.0 + 20.0)
-        }
-        EffectId::VerticalRainbow => hue(f32::from(row) / 14.0 * 360.0 + 40.0),
-        EffectId::Reactive => {
-            if matches!(label, "W" | "A" | "S" | "D") {
-                state.secondary_or_white()
-            } else {
-                mix(state.primary, Rgb::BLACK, 0.55)
-            }
-        }
-        EffectId::Starlight => {
-            if scatter(row, col) > 0.78 {
-                state.primary
-            } else {
-                mix(state.secondary, Rgb::BLACK, 0.8)
-            }
-        }
+pub fn layout(ctx: &Context, device: &DeviceDef) -> Arc<Layout> {
+    let id = Id::new(("engine-layout", &device.id));
+    if let Some(layout) = ctx.data(|data| data.get_temp::<Arc<Layout>>(id)) {
+        return layout;
     }
+    let layout = Arc::new(Layout::from_device(device));
+    ctx.data_mut(|data| data.insert_temp(id, Arc::clone(&layout)));
+    layout
 }
 
-/// Colour of one underglow LED.
+fn animation_id() -> Id {
+    Id::new("preview-animation")
+}
+
+/// Whether previews animate. On unless switched off.
 #[must_use]
-pub fn underglow_colour(state: &LightingState, side: Side, index: u8) -> Rgb {
-    let along = f32::from(index) / 8.0;
-    match state.effect {
-        EffectId::Wave => hue(if side == Side::Left {
-            along
-        } else {
-            1.0 - along
-        } * 300.0
-            + 20.0),
-        EffectId::VerticalRainbow => hue(f32::from(index) / 14.0 * 360.0 + 40.0),
-        EffectId::Spectrum => hue(215.0),
-        EffectId::Starlight => mix(state.secondary, Rgb::BLACK, 0.8),
-        EffectId::Reactive => mix(state.primary, Rgb::BLACK, 0.55),
-        EffectId::Static | EffectId::Breathing | EffectId::Direct => state.primary,
-    }
+pub fn animation_enabled(ctx: &Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(animation_id()))
+        .unwrap_or(true)
 }
 
-/// A short run of colours that summarises an effect on its card. Effects that
-/// are mostly dark on the keyboard (reactive, starlight) show their lit keys
-/// among dim ones so the card still says what the effect does.
+/// Turn preview animation on or off (reduced motion, or tests that need the
+/// UI to settle).
+pub fn set_animation(ctx: &Context, on: bool) {
+    ctx.data_mut(|data| data.insert_temp(animation_id(), on));
+}
+
+/// The time to render at: the clock while animating, a fixed moment otherwise.
 #[must_use]
-pub fn card_stops(state: &LightingState, effect: EffectId) -> [Rgb; 6] {
-    match effect {
-        EffectId::Reactive => {
-            let dim = mix(state.primary, Rgb::BLACK, 0.7);
-            let hit = state.secondary_or_white();
-            [dim, dim, hit, mix(hit, dim, 0.5), dim, dim]
-        }
-        EffectId::Starlight => {
-            let dark = mix(state.secondary, Rgb::BLACK, 0.75);
-            [dark, state.primary, dark, dark, state.primary, dark]
-        }
-        _ => {
-            let probe = LightingState { effect, ..*state };
-            std::array::from_fn(|i| key_colour(&probe, (i % 6) as u8, i as u8, i as f32 / 5.0, ""))
-        }
+pub fn preview_time(ctx: &Context) -> f32 {
+    if animation_enabled(ctx) {
+        ctx.input(|input| input.time) as f32
+    } else {
+        STILL_TIME
     }
 }
 
-impl LightingState {
-    fn secondary_or_white(&self) -> Rgb {
-        if self.secondary == self.primary {
-            Rgb::WHITE
-        } else {
-            self.secondary
-        }
+/// The frame the document shows now, at full brightness. Asks for the next
+/// repaint only while the effect really moves.
+#[must_use]
+pub fn current_frame(ctx: &Context, device: &DeviceDef, doc: &Document) -> (Frame, Arc<Layout>) {
+    let layout = layout(ctx, device);
+    let effect = doc.lighting.effect.effect();
+    if effect.animated() && animation_enabled(ctx) {
+        ctx.request_repaint_after(FRAME_INTERVAL);
     }
+    let frame = compose(&doc.lighting, &doc.overrides(), &layout, preview_time(ctx));
+    (frame, layout)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Six colours summarising an effect for its card.
+#[must_use]
+pub fn card_stops(layout: &Layout, effect: &dyn Effect, params: &Params) -> [Rgb; 6] {
+    effect.swatch(&RenderContext {
+        effect,
+        layout,
+        params,
+        time: 0.0,
+    })
+}
 
-    #[test]
-    fn static_lights_every_key_with_the_primary_colour() {
-        let state = LightingState::default();
-        assert_eq!(key_colour(&state, 2, 5, 0.4, "T"), state.primary);
-    }
-
-    #[test]
-    fn wave_direction_reverses_the_sweep() {
-        let right = LightingState {
-            effect: EffectId::Wave,
-            direction: Direction::Right,
-            ..LightingState::default()
-        };
-        let left = LightingState {
-            direction: Direction::Left,
-            ..right
-        };
-        assert_ne!(
-            key_colour(&right, 0, 1, 0.1, "Q"),
-            key_colour(&left, 0, 1, 0.1, "Q")
-        );
-        assert_eq!(
-            key_colour(&right, 0, 1, 0.1, "Q"),
-            key_colour(&left, 0, 1, 0.9, "Q")
-        );
-    }
-
-    #[test]
-    fn starlight_sparkles_a_minority_of_keys_the_same_way_each_time() {
-        let state = LightingState {
-            effect: EffectId::Starlight,
-            ..LightingState::default()
-        };
-        let lit = |_: ()| {
-            (0..6u8)
-                .flat_map(|r| (0..18u8).map(move |c| (r, c)))
-                .filter(|&(r, c)| key_colour(&state, r, c, 0.5, "") == state.primary)
-                .count()
-        };
-        let first = lit(());
-        assert_eq!(first, lit(()));
-        assert!((5..40).contains(&first), "{first} of 108 keys lit");
-    }
+/// What the effect itself shows on one underglow LED, ignoring any custom
+/// colour chosen for it. The Lightbar screen shows this for LEDs that follow
+/// the effect.
+#[must_use]
+pub fn effect_underglow_colour(
+    ctx: &Context,
+    device: &DeviceDef,
+    doc: &Document,
+    side: sidewinder_core::Side,
+    index: u8,
+) -> Rgb {
+    let layout = layout(ctx, device);
+    let mut bare = doc.overrides();
+    bare.underglow.clear();
+    let frame = compose(&doc.lighting, &bare, &layout, preview_time(ctx));
+    device
+        .underglow
+        .iter()
+        .find(|led| led.side == side && led.index == index)
+        .map_or(Rgb::BLACK, |led| frame.get(layout.index(led.row, led.col)))
 }

@@ -10,8 +10,9 @@ use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use sidewinder_core::Rgb;
+use sidewinder_engine::EffectId;
 use sidewinder_ui::App;
-use sidewinder_ui::model::{EffectId, MIN_BRIGHTNESS};
+use sidewinder_ui::model::MIN_BRIGHTNESS;
 use sidewinder_ui::theme::{Appearance, ThemeInput};
 
 fn harness() -> Harness<'static, App> {
@@ -31,7 +32,7 @@ fn harness() -> Harness<'static, App> {
 #[test]
 fn choosing_an_effect_selects_it_and_marks_changes_unapplied() {
     let mut h = harness();
-    assert_eq!(h.state().draft().effect, EffectId::Static);
+    assert_eq!(h.state().draft().effect, EffectId::STATIC);
     assert!(
         h.query_by_label("Matches the last applied settings")
             .is_some()
@@ -40,7 +41,7 @@ fn choosing_an_effect_selects_it_and_marks_changes_unapplied() {
     h.get_by_role_and_label(Role::RadioButton, "Wave").click();
     h.run();
 
-    assert_eq!(h.state().draft().effect, EffectId::Wave);
+    assert_eq!(h.state().draft().effect, EffectId::WAVE);
     assert!(h.query_by_label("Changes not applied yet").is_some());
 }
 
@@ -112,7 +113,7 @@ fn applying_records_the_settings_and_revert_restores_them() {
     h.run();
     assert_eq!(
         h.state().draft().effect,
-        EffectId::Static,
+        EffectId::STATIC,
         "revert goes back to the applied settings"
     );
 
@@ -121,7 +122,7 @@ fn applying_records_the_settings_and_revert_restores_them() {
     h.run();
     h.get_by_label("Apply to keyboard").click();
     h.run();
-    assert_eq!(h.state().applied().effect, EffectId::Reactive);
+    assert_eq!(h.state().applied().effect, EffectId::REACTIVE);
     assert!(
         h.query_by_label_contains("Applied (design preview")
             .is_some()
@@ -136,13 +137,13 @@ fn ctrl_enter_applies() {
     h.run();
     h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     h.run();
-    assert_eq!(h.state().applied().effect, EffectId::Starlight);
+    assert_eq!(h.state().applied().effect, EffectId::STARLIGHT);
 }
 
 #[test]
 fn the_hex_field_changes_the_colour_only_once_it_is_valid() {
     let mut h = harness();
-    let before = h.state().draft().primary;
+    let before = common::primary(h.state().draft());
     let field = h.get_by_role(Role::TextInput);
     field.focus();
     h.run();
@@ -151,7 +152,7 @@ fn the_hex_field_changes_the_colour_only_once_it_is_valid() {
     h.get_by_role(Role::TextInput).type_text("#ff00");
     h.run();
     assert_eq!(
-        h.state().draft().primary,
+        common::primary(h.state().draft()),
         before,
         "an incomplete colour is ignored"
     );
@@ -162,7 +163,10 @@ fn the_hex_field_changes_the_colour_only_once_it_is_valid() {
 
     h.get_by_role(Role::TextInput).type_text("00");
     h.run();
-    assert_eq!(h.state().draft().primary, Rgb::new(0xff, 0x00, 0x00));
+    assert_eq!(
+        common::primary(h.state().draft()),
+        Rgb::new(0xff, 0x00, 0x00)
+    );
 }
 
 #[test]
@@ -187,7 +191,7 @@ fn the_keyboard_preview_has_a_spoken_description() {
 
 #[test]
 fn every_effect_fits_without_scrolling_at_common_desktop_sizes() {
-    use sidewinder_ui::model::EFFECTS;
+    use sidewinder_engine::all;
     for (width, height) in common::FIT_SIZES {
         let mut h = Harness::builder()
             .with_size(Vec2::new(width, height))
@@ -198,14 +202,63 @@ fn every_effect_fits_without_scrolling_at_common_desktop_sizes() {
                     Some(ThemeInput::FALLBACK_DARK),
                 )
             });
-        for effect in EFFECTS {
-            h.state_mut().draft_mut().effect = effect.id;
+        for effect in all() {
+            h.state_mut().draft_mut().effect = effect.id();
             h.run();
             assert!(
                 !h.state().overflows(),
                 "{} scrolls at {width}x{height}",
-                effect.name
+                effect.name()
             );
         }
     }
+}
+
+#[test]
+fn an_animated_effect_keeps_the_preview_repainting_and_a_still_one_goes_idle() {
+    let mut h = harness();
+    sidewinder_ui::preview::set_animation(&h.ctx, true);
+
+    h.state_mut().draft_mut().effect = EffectId::WAVE;
+    h.step();
+    h.step();
+    assert!(h.ctx.has_requested_repaint(), "a wave must keep moving");
+
+    h.state_mut().draft_mut().effect = EffectId::STATIC;
+    h.run();
+    assert!(
+        !h.ctx.has_requested_repaint(),
+        "a still effect must let the window idle"
+    );
+
+    sidewinder_ui::preview::set_animation(&h.ctx, false);
+    h.state_mut().draft_mut().effect = EffectId::WAVE;
+    h.run();
+    assert!(
+        !h.ctx.has_requested_repaint(),
+        "with animation off nothing repaints on its own"
+    );
+}
+
+#[test]
+fn black_is_refused_as_an_effect_colour() {
+    let mut h = harness();
+    let before = common::primary(h.state().draft());
+    let field = h.get_by_role(Role::TextInput);
+    field.focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.get_by_role(Role::TextInput).type_text("#000000");
+    h.run();
+
+    assert_eq!(
+        common::primary(h.state().draft()),
+        before,
+        "black never reaches the settings"
+    );
+    assert!(
+        h.query_by_label_contains("Black would turn the keys off")
+            .is_some()
+    );
 }

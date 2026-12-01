@@ -168,8 +168,30 @@ More for your critique:
 - Lightbar: LEDs are numbered 1-9 (the vendor's 0-8).
 - Profiles: no key is "Active" until one is used.
 
+## Engine-driven UI
+
+The preview and the effect controls come from `sidewinder-engine`, not from UI
+code:
+
+- **Preview.** Every keyboard drawing (Lighting, Profiles) is the engine's frame
+  for the document at the current time, with painted keys and custom underglow
+  laid over by the same `compose()` the daemon will use.
+- **Motion.** Animated effects redraw at about 30 frames a second only while
+  they are on screen; a still effect (Static, Custom keys) lets the window idle.
+  Appearance has "Animate previews"; off shows one still frame and nothing
+  repaints on its own. Reactive and Starlight cannot know your key presses or the
+  firmware's randomness, so the preview simulates them with a fixed pattern.
+- **Controls.** The inspector builds one control per `ParamSpec` of the chosen
+  effect: a colour gets swatches plus hex, a slider gets a labelled slider, a
+  choice gets a segmented control. A new effect with new parameters needs no UI
+  code. Effects that share a parameter id (such as `colour`) share its value, so
+  switching effect keeps your colour. Custom keys uses the same `colour` as its
+  base colour.
+- **Safety.** The brightness floor and the no-black rule live in the engine
+  (`check`, `sanitize`). The UI refuses a black colour where it is typed;
+  profiles run through `sanitize` when stored.
+
 ## Not built yet
 
-Animation; the shared effect engine (the preview uses a still-frame stand-in);
-live follow of an Omarchy theme switch while the window stays focused;
+The daemon and anything that talks to hardware; live follow of an Omarchy theme switch while the window stays focused;
 persistence of profiles and appearance settings; icons.

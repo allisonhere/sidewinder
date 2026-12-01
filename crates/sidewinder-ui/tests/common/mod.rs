@@ -5,6 +5,8 @@
 
 use egui::Vec2;
 use egui_kittest::Harness;
+use sidewinder_core::Rgb;
+use sidewinder_engine::{EffectId, Settings, Value};
 use sidewinder_ui::App;
 use sidewinder_ui::theme::{AccentChoice, Appearance, ThemeInput, ThemeSource};
 
@@ -80,4 +82,32 @@ pub fn save_png(harness: &mut Harness<'_, App>, name: &str) {
         .save(&path)
         .unwrap();
     println!("{path}");
+}
+
+/// The shared `colour` parameter (the colour of Static, the base of Custom keys).
+pub fn primary(settings: &Settings) -> Rgb {
+    let spec = EffectId::STATIC.effect().params()[0];
+    match settings.params.value(&spec) {
+        Value::Colour(colour) => colour,
+        other => panic!("colour is not a colour: {other:?}"),
+    }
+}
+
+/// Set the shared `colour` parameter.
+pub fn set_primary(settings: &mut Settings, colour: Rgb) {
+    settings.params.set("colour", Value::Colour(colour));
+}
+
+/// The `speed` parameter of effects that have one.
+pub fn speed(settings: &Settings) -> i32 {
+    let spec = *EffectId::WAVE
+        .effect()
+        .params()
+        .iter()
+        .find(|spec| spec.id == "speed")
+        .unwrap();
+    match settings.params.value(&spec) {
+        Value::Int(n) => n,
+        other => panic!("speed is not a number: {other:?}"),
+    }
 }

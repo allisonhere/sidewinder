@@ -10,7 +10,7 @@ use egui::{
 };
 use sidewinder_core::{DeviceDef, Rgb, Transport};
 
-use crate::model::{Document, LightingState, info};
+use crate::model::{Document, Settings};
 use crate::screens::profiles::ProfilesState;
 use crate::screens::{device, lightbar, lighting, matrix, profiles};
 use crate::theme::tokens::{size, space};
@@ -138,13 +138,15 @@ impl App {
         app.appearance = appearance;
         app.omarchy = omarchy;
         app.omarchy_name = omarchy.map(|_| "Test theme".to_owned());
+        // Tests drive frames by hand; a still preview lets the UI settle.
+        crate::preview::set_animation(ctx, false);
         app.refresh_theme(ctx);
         app
     }
 
     /// The lighting settings being edited.
     #[must_use]
-    pub fn draft(&self) -> &LightingState {
+    pub fn draft(&self) -> &Settings {
         &self.draft.lighting
     }
 
@@ -165,7 +167,7 @@ impl App {
     }
 
     /// Mutable access, for tests that set up a state.
-    pub fn draft_mut(&mut self) -> &mut LightingState {
+    pub fn draft_mut(&mut self) -> &mut Settings {
         &mut self.draft.lighting
     }
 
@@ -183,7 +185,7 @@ impl App {
 
     /// The settings last applied.
     #[must_use]
-    pub fn applied(&self) -> &LightingState {
+    pub fn applied(&self) -> &Settings {
         &self.applied.lighting
     }
 
@@ -289,6 +291,20 @@ impl App {
                 } else {
                     self.appearance.accent = AccentChoice::Theme;
                 }
+                ui.add_space(space::MD);
+                ui.label(
+                    RichText::new("Motion")
+                        .font(semibold(size::BODY))
+                        .color(color(p.text)),
+                );
+                let mut animate = crate::preview::animation_enabled(ui.ctx());
+                if ui
+                    .checkbox(&mut animate, "Animate previews")
+                    .on_hover_text("Off shows one still frame and keeps the window idle.")
+                    .changed()
+                {
+                    crate::preview::set_animation(ui.ctx(), animate);
+                }
             });
     }
 
@@ -342,7 +358,7 @@ impl App {
             |ui| {
                 let hint = format!(
                     "{}  ({})",
-                    info(self.draft.lighting.effect).name,
+                    self.draft.lighting.effect.effect().name(),
                     shortcut_hint(ui.ctx(), &APPLY)
                 );
                 if primary_button(ui, "Apply to keyboard")

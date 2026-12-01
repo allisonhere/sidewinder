@@ -1,0 +1,16 @@
+[package]
+name = "sidewinder-engine"
+description = "Lighting effects, frame composition and safety rules for sidewinder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sidewinder-core = { path = "../sidewinder-core" }
+
+[dev-dependencies]
+sidewinder-devices = { path = "../sidewinder-devices" }
+
+[lints]
+workspace = true

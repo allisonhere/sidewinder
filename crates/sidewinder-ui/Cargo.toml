@@ -12,6 +12,7 @@ egui = "0.36"
 serde = { version = "1.0.229", features = ["derive"] }
 sidewinder-core = { path = "../sidewinder-core" }
 sidewinder-devices = { path = "../sidewinder-devices" }
+sidewinder-engine = { version = "0.1.0", path = "../sidewinder-engine" }
 toml = "1.2.3"
 
 [lints]
