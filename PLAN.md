@@ -307,12 +307,12 @@ lighting at start, safety refusals before anything is sent, one command per
 apply, a stream stopped by the next apply, a failed stream reported, profile
 changes stored atomically, a damaged profile file left untouched).
 
-Not checked until you say so, because each needs the real keyboard:
+First run on the keyboard (`sidewinderctl apply static --colour 00aaff --brightness 65`): the command exited 0, status showed it applied, and you confirmed the keyboard turned solid blue. Not checked until you say so, because each needs the real keyboard:
 1. Frames (`direct`, painted keys, underglow, the vertical rainbow) reach the
    board while it is in a firmware mode. The Node rainbow worked this way, but
    it is the first thing to try; if the board needs Direct mode set first, the
    backend gets one extra command.
-2. The SDK parsing of a real controller reply (written from the Node client).
+2. ~~The SDK parsing of a real controller reply~~ Verified: `status` found the keyboard through the live OpenRGB server.
 3. Wave direction is not sent (the Node server never did).
 
 `sidewinderd --backend dry-run` runs the whole daemon with no backend, printing
