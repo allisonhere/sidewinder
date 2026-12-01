@@ -163,4 +163,40 @@ fn render_for_review() {
         |app| app.draft_mut().effect = EffectId::Wave,
         |_| {},
     );
+    render(
+        "dark-720-starlight",
+        azure_glow(),
+        theme,
+        egui::vec2(1280.0, 720.0),
+        1.0,
+        |app| app.draft_mut().effect = EffectId::Starlight,
+        |_| {},
+    );
+    render(
+        "dark-1024",
+        azure_glow(),
+        theme,
+        egui::vec2(1280.0, 1024.0),
+        1.0,
+        |_| {},
+        |_| {},
+    );
+    render(
+        "dark-1024-starlight",
+        azure_glow(),
+        theme,
+        egui::vec2(1280.0, 1024.0),
+        1.0,
+        |app| app.draft_mut().effect = EffectId::Starlight,
+        |_| {},
+    );
+    render(
+        "light-1080",
+        latte(),
+        theme,
+        egui::vec2(1920.0, 1080.0),
+        1.0,
+        |app| app.draft_mut().effect = EffectId::Wave,
+        |_| {},
+    );
 }

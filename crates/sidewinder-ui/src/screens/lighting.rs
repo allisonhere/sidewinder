@@ -13,8 +13,8 @@ use crate::preview::{card_stops, key_colour, underglow_colour};
 use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette};
 use crate::widgets::{
-    KeyboardPreview, card, colour_field, effect_card, keyboard_preview, section_label, segmented,
-    slider,
+    ChipTone, KeyboardPreview, card, chip, colour_field, effect_card, keyboard_preview,
+    section_label, segmented, slider,
 };
 
 const CONTENT_MAX_WIDTH: f32 = 1240.0;
@@ -25,11 +25,19 @@ const WIDE_FROM: f32 = 900.0;
 const TWO_COLUMN_FROM: f32 = 640.0;
 const INSPECTOR_WIDTH: f32 = 340.0;
 const NARROW_INSPECTOR_WIDTH: f32 = 300.0;
-const CARD_MIN_WIDTH: f32 = 168.0;
+const CARD_MIN_WIDTH: f32 = 156.0;
+const KEY_UNIT: f32 = 44.0;
+const KEY_UNIT_ROOMY: f32 = 48.0;
+/// From this viewport height (below the bars) there is room to breathe: bigger
+/// spacing and effect cards that show their description.
+const ROOMY_FROM: f32 = 800.0;
 
-/// Draw the screen, editing `state`.
-pub fn show(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState) {
-    egui::ScrollArea::vertical()
+/// Draw the screen, editing `state`. Returns true when the content is taller
+/// than the window, so the page scrolls. The layout is meant to fit without
+/// scrolling at common desktop sizes (1280x720 and up).
+pub fn show(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState) -> bool {
+    let viewport_height = ui.available_height();
+    let output = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let available = ui.available_width();
@@ -42,11 +50,12 @@ pub fn show(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState) {
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.set_width(width);
-                        content(ui, device, state);
+                        content(ui, device, state, viewport_height);
                     },
                 );
             });
         });
+    output.content_size.y > output.inner_rect.height() + 0.5
 }
 
 /// Lay out `add` in a column of exactly `width`.
@@ -57,7 +66,7 @@ fn column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn content(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState) {
+fn content(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState, viewport_height: f32) {
     let p = palette(ui.ctx());
     ui.add_space(space::LG);
     ui.label(
@@ -65,42 +74,43 @@ fn content(ui: &mut Ui, device: &DeviceDef, state: &mut LightingState) {
             .text_style(TextStyle::Heading)
             .color(color(p.text)),
     );
-    ui.label(RichText::new("Pick an effect and tune it. The keyboard previews it; nothing is sent until you apply.").size(size::BODY).color(color(p.text_muted)));
     ui.add_space(space::LG);
 
-    let gap = space::LG;
+    let roomy = viewport_height >= ROOMY_FROM;
+    let gap = if roomy { space::XL } else { space::LG };
+    let unit = if roomy { KEY_UNIT_ROOMY } else { KEY_UNIT };
     let available = ui.available_width();
     if available >= WIDE_FROM {
         let left = available - INSPECTOR_WIDTH - gap;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             column(ui, left, |ui| {
-                preview(ui, device, state);
+                preview(ui, device, state, unit);
                 ui.add_space(gap);
-                effects(ui, state);
+                effects(ui, state, roomy);
             });
-            column(ui, INSPECTOR_WIDTH, |ui| inspector(ui, state));
+            column(ui, INSPECTOR_WIDTH, |ui| inspector(ui, state, roomy));
         });
     } else {
-        preview(ui, device, state);
+        preview(ui, device, state, unit);
         ui.add_space(gap);
         if available >= TWO_COLUMN_FROM {
             let left = available - NARROW_INSPECTOR_WIDTH - gap;
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                column(ui, left, |ui| effects(ui, state));
-                column(ui, NARROW_INSPECTOR_WIDTH, |ui| inspector(ui, state));
+                column(ui, left, |ui| effects(ui, state, roomy));
+                column(ui, NARROW_INSPECTOR_WIDTH, |ui| inspector(ui, state, roomy));
             });
         } else {
-            effects(ui, state);
+            effects(ui, state, roomy);
             ui.add_space(gap);
-            inspector(ui, state);
+            inspector(ui, state, roomy);
         }
     }
     ui.add_space(space::XL);
 }
 
-fn preview(ui: &mut Ui, device: &DeviceDef, state: &LightingState) {
+fn preview(ui: &mut Ui, device: &DeviceDef, state: &LightingState, max_unit: f32) {
     card(ui, |ui| {
         let snapshot = *state;
         let width = device.layout_extent().0;
@@ -117,12 +127,13 @@ fn preview(ui: &mut Ui, device: &DeviceDef, state: &LightingState) {
                 info(state.effect).name,
                 state.brightness
             ),
+            max_unit,
         };
         keyboard_preview(ui, &preview);
     });
 }
 
-fn effects(ui: &mut Ui, state: &mut LightingState) {
+fn effects(ui: &mut Ui, state: &mut LightingState, roomy: bool) {
     section_label(ui, "Effect");
     ui.add_space(space::XS);
     let gap = space::SM;
@@ -136,7 +147,7 @@ fn effects(ui: &mut Ui, state: &mut LightingState) {
             for effect in row {
                 let selected = state.effect == effect.id;
                 let stops = card_stops(&snapshot, effect.id);
-                if effect_card(ui, width, effect, selected, &stops).clicked() {
+                if effect_card(ui, width, effect, selected, &stops, roomy).clicked() {
                     state.effect = effect.id;
                 }
             }
@@ -169,52 +180,55 @@ fn caption(ui: &mut Ui, text: &str) {
     );
 }
 
-fn inspector(ui: &mut Ui, state: &mut LightingState) {
+fn inspector(ui: &mut Ui, state: &mut LightingState, roomy: bool) {
     let effect = info(state.effect);
+    let group = if roomy { space::LG } else { space::MD };
     card(ui, |ui| {
-        section_label(ui, effect.name);
-        caption(ui, effect.blurb);
-        caption(
+        egui::Sides::new().shrink_left().truncate().show(
             ui,
-            match effect.kind {
-                EffectKind::Firmware => "Runs on the keyboard itself.",
-                EffectKind::Software => {
-                    "Sidewinder computes each frame and streams it to the keyboard."
-                }
+            |ui| section_label(ui, effect.name),
+            |ui| {
+                let (text, tip) = match effect.kind {
+                    EffectKind::Firmware => ("Firmware", "Runs on the keyboard itself."),
+                    EffectKind::Software => (
+                        "Software",
+                        "Sidewinder computes each frame and streams it to the keyboard.",
+                    ),
+                };
+                chip(ui, text, ChipTone::Neutral).on_hover_text(tip);
             },
         );
-        ui.add_space(space::LG);
+        caption(ui, effect.blurb);
+        ui.add_space(group);
 
         if effect.id == EffectId::Direct {
             caption(ui, "Key colours are painted in the Matrix tab.");
-            ui.add_space(space::LG);
+            ui.add_space(group);
         } else if effect.colours != Colours::None {
-            field_label(
-                ui,
-                if effect.colours == Colours::Two {
-                    "First colour"
-                } else {
-                    "Colour"
-                },
-                None,
-            );
+            let first = if effect.colours == Colours::Two {
+                "First colour"
+            } else {
+                "Colour"
+            };
+            field_label(ui, first, None);
             colour_field(ui, "primary", &mut state.primary, &COLOUR_PRESETS);
-            ui.add_space(space::LG);
+            ui.add_space(group);
             if effect.colours == Colours::Two {
                 field_label(ui, "Second colour", None);
                 colour_field(ui, "secondary", &mut state.secondary, &COLOUR_PRESETS);
-                ui.add_space(space::LG);
+                ui.add_space(group);
             }
         }
 
         field_label(ui, "Brightness", Some(format!("{}%", state.brightness)));
         let mut brightness = f32::from(state.brightness);
+        let floor = Some(f32::from(MIN_BRIGHTNESS));
         if slider(
             ui,
             "brightness",
             &mut brightness,
             0.0..=100.0,
-            Some(f32::from(MIN_BRIGHTNESS)),
+            floor,
             "Brightness",
         )
         .changed()
@@ -225,31 +239,36 @@ fn inspector(ui: &mut Ui, state: &mut LightingState) {
             ui,
             &format!("The lowest setting is {MIN_BRIGHTNESS}% so the keys stay visible."),
         );
-        ui.add_space(space::LG);
 
         if effect.speed {
+            ui.add_space(group);
             field_label(ui, "Speed", Some(format!("{}%", state.speed)));
             let mut speed = f32::from(state.speed);
             if slider(ui, "speed", &mut speed, 1.0..=100.0, None, "Speed").changed() {
                 state.speed = speed.round() as u8;
             }
-            ui.horizontal(|ui| {
-                caption(ui, "Slower");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    caption(ui, "Faster")
-                });
-            });
-            ui.add_space(space::LG);
         }
 
         if effect.direction {
-            field_label(ui, "Direction", None);
-            ui.add_space(space::XS);
-            segmented(
+            ui.add_space(group);
+            let p = palette(ui.ctx());
+            egui::Sides::new().show(
                 ui,
-                "direction",
-                &mut state.direction,
-                &[(Direction::Left, "Left"), (Direction::Right, "Right")],
+                |ui| {
+                    ui.label(
+                        RichText::new("Direction")
+                            .size(size::BODY)
+                            .color(color(p.text)),
+                    );
+                },
+                |ui| {
+                    segmented(
+                        ui,
+                        "direction",
+                        &mut state.direction,
+                        &[(Direction::Left, "Left"), (Direction::Right, "Right")],
+                    );
+                },
             );
         }
     });

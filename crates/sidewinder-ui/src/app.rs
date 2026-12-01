@@ -96,6 +96,7 @@ pub struct App {
     draft: LightingState,
     applied: LightingState,
     applied_at: Option<f64>,
+    overflows: bool,
 }
 
 impl App {
@@ -122,6 +123,7 @@ impl App {
             draft: LightingState::default(),
             applied: LightingState::default(),
             applied_at: None,
+            overflows: false,
         }
     }
 
@@ -150,6 +152,12 @@ impl App {
     /// Mutable access, for tests that set up a state.
     pub fn draft_mut(&mut self) -> &mut LightingState {
         &mut self.draft
+    }
+
+    /// Whether the current screen is taller than the window and scrolls.
+    #[must_use]
+    pub fn overflows(&self) -> bool {
+        self.overflows
     }
 
     /// The palette in use.
@@ -379,7 +387,7 @@ impl eframe::App for App {
             .frame(bar_frame(space::SM as i8))
             .show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("actions")
-            .frame(bar_frame(space::MD as i8))
+            .frame(bar_frame(space::SM as i8 + 2))
             .show(ui, |ui| self.action_bar(ui));
         egui::CentralPanel::default()
             .frame(
@@ -388,7 +396,9 @@ impl eframe::App for App {
                     .inner_margin(Margin::symmetric(space::LG as i8, 0)),
             )
             .show(ui, |ui| match self.tab {
-                Tab::Lighting => lighting::show(ui, self.device, &mut self.draft),
+                Tab::Lighting => {
+                    self.overflows = lighting::show(ui, self.device, &mut self.draft);
+                }
                 other => placeholder::show(ui, other.label(), other.purpose()),
             });
     }

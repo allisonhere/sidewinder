@@ -21,9 +21,10 @@ pub struct KeyboardPreview<'a> {
     pub brightness: f32,
     /// Spoken description of the preview.
     pub description: String,
+    /// Largest key size in points; sets how big the keyboard may grow.
+    pub max_unit: f32,
 }
 
-const MAX_UNIT: f32 = 44.0;
 const STRIP_HEIGHT: f32 = 6.0;
 /// Smallest legend size worth drawing.
 const MIN_LEGEND: f32 = 8.0;
@@ -34,7 +35,7 @@ pub fn keyboard_preview(ui: &mut Ui, preview: &KeyboardPreview<'_>) -> Response 
     let p = palette(ui.ctx());
     let (extent_w, extent_h) = preview.device.layout_extent();
     let unit = (ui.available_width() / extent_w)
-        .min(MAX_UNIT)
+        .min(preview.max_unit)
         .floor()
         .max(8.0);
     let gap = (unit * 0.08).max(2.0);

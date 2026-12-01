@@ -8,7 +8,7 @@ fn main() -> eframe::Result {
     let viewport = egui::ViewportBuilder::default()
         .with_title("Sidewinder")
         .with_app_id("sidewinder")
-        .with_inner_size([1180.0, 760.0])
+        .with_inner_size([1280.0, 1024.0])
         .with_min_inner_size(MIN_WINDOW);
     let options = eframe::NativeOptions {
         viewport,

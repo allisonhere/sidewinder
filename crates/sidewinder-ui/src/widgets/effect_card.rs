@@ -10,8 +10,9 @@ use crate::model::EffectInfo;
 use crate::theme::tokens::{radius, size, space};
 use crate::theme::{color, palette, semibold};
 
-/// Height of an effect card.
-pub const CARD_HEIGHT: f32 = 64.0;
+/// Card heights: compact (name and colour strip) and roomy (adds the blurb).
+const COMPACT_HEIGHT: f32 = 64.0;
+const ROOMY_HEIGHT: f32 = 96.0;
 
 /// A selectable effect: its name above a strip of the colours it produces.
 /// The selected card has an accent outline and a check mark, so it does not
@@ -22,9 +23,13 @@ pub fn effect_card(
     info: &EffectInfo,
     selected: bool,
     stops: &[Rgb],
+    roomy: bool,
 ) -> Response {
     let p = palette(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, CARD_HEIGHT), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(width, if roomy { ROOMY_HEIGHT } else { COMPACT_HEIGHT }),
+        Sense::click(),
+    );
     response.widget_info(|| {
         WidgetInfo::selected(
             WidgetType::RadioButton,
@@ -68,6 +73,19 @@ pub fn effect_card(
         semibold(size::BODY),
         color(p.text),
     );
+    if roomy {
+        let galley = painter.layout(
+            info.blurb.to_owned(),
+            egui::FontId::proportional(size::CAPTION),
+            color(p.text_muted),
+            inner.width(),
+        );
+        painter.galley(
+            inner.left_top() + Vec2::new(0.0, 22.0),
+            galley,
+            color(p.text_muted),
+        );
+    }
     if selected {
         let c = Pos2::new(inner.right() - 6.0, inner.top() + 8.0);
         let tick = Stroke::new(2.0, color(p.accent_fg));

@@ -182,3 +182,35 @@ fn the_keyboard_preview_has_a_spoken_description() {
             .is_some()
     );
 }
+
+#[test]
+fn every_effect_fits_without_scrolling_at_common_desktop_sizes() {
+    use sidewinder_ui::model::EFFECTS;
+    for (width, height) in [
+        (1280.0, 720.0),
+        (1366.0, 768.0),
+        (1280.0, 800.0),
+        (1440.0, 900.0),
+        (1280.0, 1024.0),
+        (1920.0, 1080.0),
+    ] {
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(width, height))
+            .build_eframe(|cc| {
+                App::with_appearance(
+                    &cc.egui_ctx,
+                    Appearance::default(),
+                    Some(ThemeInput::FALLBACK_DARK),
+                )
+            });
+        for effect in EFFECTS {
+            h.state_mut().draft_mut().effect = effect.id;
+            h.run();
+            assert!(
+                !h.state().overflows(),
+                "{} scrolls at {width}x{height}",
+                effect.name
+            );
+        }
+    }
+}
