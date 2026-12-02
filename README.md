@@ -61,9 +61,19 @@ they start.
 ## Requirements
 
 - Linux. Rust 1.95 or newer only to build from source.
-- [OpenRGB](https://openrgb.org) built with support for your keyboard. The
-  BlackWidow V4 Pro 75% needed a patched build; the backend is a thin layer, and
-  a direct USB driver is planned to remove this dependency.
+- [OpenRGB](https://openrgb.org) with the Razer patches Sidewinder needs: the
+  BlackWidow V4 Pro 75% modes, and Reactive and Starlight on the Huntsman Elite.
+  Stock OpenRGB lacks them, so those effects fail. Build the patched copy (needs
+  Qt 6 and OpenRGB's usual build dependencies):
+
+  ```sh
+  git clone https://github.com/allisonhere/OpenRGB-sidewinder ~/Projects/OpenRGB
+  cd ~/Projects/OpenRGB && mkdir -p build && cd build && qmake6 ../OpenRGB.pro && make -j"$(nproc)"
+  ```
+
+  Sidewinder finds it at `~/Projects/OpenRGB/build/openrgb`, else it uses
+  `openrgb` from your `PATH`. The backend is a thin layer, and a direct USB
+  driver is planned to remove this dependency.
 - A udev rule that lets your user open the keyboard's `hidraw` device.
 
 ## Install
