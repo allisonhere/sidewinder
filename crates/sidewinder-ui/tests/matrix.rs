@@ -173,8 +173,9 @@ fn fill_all_sets_the_base_and_clear_painting_returns_painted_keys_to_it() {
 }
 
 #[test]
-fn painted_keys_are_only_sent_with_custom_keys_and_the_screen_offers_it() {
-    let mut h = harness();
+fn painting_a_key_switches_to_custom_keys_and_says_so() {
+    let daemon = common::TestDaemon::start();
+    let mut h = common::harness_online(&daemon);
     h.state_mut().open(Screen::Matrix);
     h.run();
     assert_eq!(h.state().draft().effect, EffectId::STATIC);
@@ -183,13 +184,54 @@ fn painted_keys_are_only_sent_with_custom_keys_and_the_screen_offers_it() {
             .is_some()
     );
 
-    h.get_by_label("Use Custom keys").click();
+    focus_canvas(&mut h);
+    h.key_press(Key::Space);
     h.run();
-    assert_eq!(h.state().draft().effect, EffectId::DIRECT);
+    assert_eq!(
+        h.state().draft().effect,
+        EffectId::DIRECT,
+        "painting switched it"
+    );
+    assert!(
+        h.query_by_label_contains("Switched the effect from Static to Custom keys")
+            .is_some()
+    );
     assert!(
         h.query_by_label_contains("Painted keys are only sent with Custom keys")
             .is_none()
     );
+
+    // What the user painted is what the keyboard gets.
+    h.get_by_label("Apply to keyboard").click();
+    common::settle(&mut h);
+    let sent = daemon.backend.recorded();
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, sidewinder_backend::Call::SendFrame(_))),
+        "a frame with the painted key was sent: {sent:?}"
+    );
+}
+
+#[test]
+fn choosing_another_effect_afterwards_still_offers_custom_keys() {
+    let mut h = harness();
+    h.state_mut().open(Screen::Matrix);
+    h.run();
+    focus_canvas(&mut h);
+    h.key_press(Key::Space);
+    h.run();
+    h.state_mut().draft_mut().effect = EffectId::WAVE;
+    h.run();
+    assert!(
+        h.query_by_label_contains(
+            "The effect is Wave. Painted keys are only sent with Custom keys"
+        )
+        .is_some()
+    );
+    assert!(h.query_by_label_contains("Switched the effect").is_none());
+    h.get_by_label("Use Custom keys").click();
+    h.run();
+    assert_eq!(h.state().draft().effect, EffectId::DIRECT);
 }
 
 #[test]

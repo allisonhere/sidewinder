@@ -52,6 +52,9 @@ struct Editor {
     /// Pointer position at the previous frame of the stroke.
     last_pos: Option<egui::Pos2>,
     warning: Option<&'static str>,
+    /// The effect that was replaced by Custom keys when the first key was
+    /// painted, so the screen can say so.
+    switched_from: Option<&'static str>,
 }
 
 impl Default for Editor {
@@ -64,6 +67,7 @@ impl Default for Editor {
             stroking: false,
             last_pos: None,
             warning: None,
+            switched_from: None,
         }
     }
 }
@@ -256,6 +260,12 @@ fn apply_tool(doc: &mut Document, editor: &mut Editor, tool: Tool, cell: (u8, u8
                 doc.matrix.painted.remove(&cell);
             } else {
                 doc.matrix.painted.insert(cell, editor.paint);
+                // Painting a key means the user wants it shown. Only Custom keys
+                // sends painted keys, so switch to it and say so.
+                if doc.lighting.effect != EffectId::DIRECT {
+                    editor.switched_from = Some(doc.lighting.effect.effect().name());
+                    doc.lighting.effect = EffectId::DIRECT;
+                }
             }
         }
         Tool::Erase => {
@@ -279,7 +289,11 @@ fn canvas(
 ) {
     let p = palette(ui.ctx());
     if doc.lighting.effect != EffectId::DIRECT {
+        editor.switched_from = None;
         effect_notice(ui, doc);
+        ui.add_space(if roomy { space::MD } else { space::SM });
+    } else if let Some(from) = editor.switched_from {
+        switched_notice(ui, from);
         ui.add_space(if roomy { space::MD } else { space::SM });
     }
     card(ui, |ui| {
@@ -457,6 +471,28 @@ fn effect_notice(ui: &mut Ui, doc: &mut Document) {
                         doc.lighting.effect = EffectId::DIRECT;
                     }
                 },
+            );
+        });
+}
+
+/// Say that painting a key changed the effect, so the change is never a surprise.
+fn switched_notice(ui: &mut Ui, from: &str) {
+    let p = palette(ui.ctx());
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(1.0, color(p.border_strong)))
+        .corner_radius(egui::CornerRadius::same(crate::theme::tokens::radius::CARD))
+        .inner_margin(egui::Margin::symmetric(space::MD as i8, space::SM as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "Switched the effect from {from} to Custom keys, so your painted keys are sent."
+                    ))
+                    .size(size::BODY)
+                    .color(color(p.text)),
+                )
+                .truncate(),
             );
         });
 }
