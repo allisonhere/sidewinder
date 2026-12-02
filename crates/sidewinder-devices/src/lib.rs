@@ -39,7 +39,10 @@ pub fn parse(text: &str) -> Result<DeviceDef, LoadError> {
 }
 
 /// Source text of every built-in definition.
-pub const BUILTIN_SOURCES: &[&str] = &[include_str!("../data/razer-blackwidow-v4-pro-75.toml")];
+pub const BUILTIN_SOURCES: &[&str] = &[
+    include_str!("../data/razer-blackwidow-v4-pro-75.toml"),
+    include_str!("../data/razer-huntsman-elite.toml"),
+];
 
 static BUILTIN: LazyLock<Vec<DeviceDef>> = LazyLock::new(|| {
     BUILTIN_SOURCES
@@ -89,4 +92,16 @@ pub fn is_connected(device: &DeviceDef, sysfs_usb: &std::path::Path) -> bool {
             _ => false,
         }
     })
+}
+
+/// The built-in definition for the keyboard on the USB bus right now, read from
+/// `sysfs_usb` like [`is_connected`]. With none (or when the list cannot be
+/// read) it is the first definition, so a program always has a model to show.
+/// With several keyboards attached it is the first in [`builtin`] order.
+#[must_use]
+pub fn detect(sysfs_usb: &std::path::Path) -> &'static DeviceDef {
+    let all = builtin();
+    all.iter()
+        .find(|device| is_connected(device, sysfs_usb))
+        .unwrap_or(&all[0])
 }

@@ -264,7 +264,10 @@ fn content(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, viewport_height:
     if strips.is_empty() {
         card(ui, |ui| {
             section_label(ui, "No underglow LEDs");
-            caption(ui, "This keyboard has no edge LEDs to colour.");
+            caption(
+                ui,
+                "Sidewinder cannot set the color of this keyboard's edge LEDs.",
+            );
         });
         return;
     }

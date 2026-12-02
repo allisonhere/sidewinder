@@ -50,7 +50,7 @@ impl Layout {
     pub fn from_device(device: &DeviceDef) -> Self {
         let (rows, cols) = (device.matrix.rows, device.matrix.cols);
         let mut cells: Vec<Option<Led>> = vec![None; usize::from(rows) * usize::from(cols)];
-        let (extent_w, _) = device.layout_extent();
+        let (extent_w, extent_h) = device.layout_extent();
         let slot = |row: u8, col: u8| usize::from(row) * usize::from(cols) + usize::from(col);
         for rect in device.key_rects() {
             cells[slot(rect.row, rect.key.col)] = Some(Led {
@@ -60,7 +60,7 @@ impl Layout {
                 row: rect.row,
                 col: rect.key.col,
                 x: (rect.x + rect.w / 2.0) / extent_w,
-                y: (f32::from(rect.row) + 0.5) / f32::from(rows),
+                y: (f32::from(rect.row) + 0.5) / extent_h,
             });
         }
         for led in &device.underglow {

@@ -132,7 +132,11 @@ pub fn keyboard_canvas(
         .floor()
         .max(8.0);
     let gap = (unit * 0.08).max(2.0);
-    let strips_height = space::LG + STRIP_HEIGHT + space::XS + 16.0;
+    let strips_height = if preview.device.underglow.is_empty() {
+        0.0
+    } else {
+        space::LG + STRIP_HEIGHT + space::XS + 16.0
+    };
     let total = Vec2::new(extent_w * unit, extent_h * unit + strips_height);
     let (area, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), total.y), options.sense);
@@ -227,6 +231,9 @@ pub fn keyboard_canvas(
             .map(|led| led.index)
             .collect();
         indices.sort_unstable();
+        if indices.is_empty() {
+            continue;
+        }
         let width = indices.len() as f32 * (segment + 4.0) - 4.0;
         let left = match side {
             Side::Left => origin.x,

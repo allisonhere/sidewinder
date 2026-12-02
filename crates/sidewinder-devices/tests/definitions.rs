@@ -5,6 +5,7 @@ use sidewinder_core::{DefError, Side, Transport};
 use sidewinder_devices::{BUILTIN_SOURCES, LoadError, builtin, find_by_usb, parse};
 
 const V4_PRO_75: &str = include_str!("../data/razer-blackwidow-v4-pro-75.toml");
+const HUNTSMAN_ELITE: &str = include_str!("../data/razer-huntsman-elite.toml");
 
 #[test]
 fn every_builtin_definition_loads() {
@@ -139,15 +140,24 @@ fn rejects_a_repeated_led_name() {
 }
 
 #[test]
-fn rejects_a_row_count_that_disagrees_with_the_matrix() {
-    let text = with_replaced("rows = 6\ncols = 18", "rows = 7\ncols = 18");
+fn rejects_more_key_rows_than_the_matrix_has() {
+    let text = with_replaced("rows = 6\ncols = 18", "rows = 5\ncols = 18");
     assert_eq!(
         invalid(&text),
         DefError::RowCount {
-            expected: 7,
+            expected: 5,
             found: 6
         }
     );
+}
+
+#[test]
+fn rejects_a_negative_gap() {
+    let text = with_replaced(
+        r#"{ label = "F2", col = 3, w = 1,"#,
+        r#"{ label = "F2", col = 3, w = 1, gap = -0.5,"#,
+    );
+    assert_eq!(invalid(&text), DefError::BadGap("F2".into()));
 }
 
 #[test]
@@ -179,5 +189,78 @@ fn presence_is_read_from_the_usb_device_list() {
     assert!(!sidewinder_devices::is_connected(device, &dir));
     add("1-3", "1532", "02b3");
     assert!(sidewinder_devices::is_connected(device, &dir));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn huntsman_elite_keyboard_zone_matches_openrgbs_layout() {
+    // Fixture: the keyboard zone computed with OpenRGB's own layout code (the
+    // same method reproduces the V4 Pro 75% dump), 6 x 22, gaps as "".
+    let expected: Vec<String> = serde_json::from_str(include_str!(
+        "fixtures/huntsman-elite-openrgb-keyboard-zone.json"
+    ))
+    .unwrap();
+    let def = parse(HUNTSMAN_ELITE).unwrap();
+    let table: Vec<&str> = def
+        .led_table()
+        .into_iter()
+        .map(|cell| cell.unwrap_or(""))
+        .collect();
+    // OpenRGB lists the 3 x 22 underglow zone after the keyboard zone, and the
+    // frame must cover it: 198 cells, the last 66 not keys.
+    assert_eq!(table.len(), 198);
+    assert_eq!(table[..132], expected[..]);
+    assert!(table[132..].iter().all(|name| name.is_empty()));
+}
+
+#[test]
+fn huntsman_elite_blocks_line_up_like_a_full_size_board() {
+    let def = parse(HUNTSMAN_ELITE).unwrap();
+    // Every row of the main block is 15u, then the navigation block, then the
+    // number pad, 23u in all with the 0.5u gaps; the pad starts at 19u.
+    assert_eq!(def.layout_extent(), (23.0, 6.0));
+    let x = |label: &str, row: u8| {
+        def.key_rects()
+            .find(|rect| rect.row == row && rect.key.label == label)
+            .map(|rect| rect.x)
+            .unwrap()
+    };
+    assert_eq!(x("Num", 1), 19.0);
+    assert_eq!(x("7", 2), 19.0);
+    assert_eq!(x("4", 3), 19.0);
+    assert_eq!(x("1", 4), 19.0);
+    assert_eq!(x("0", 5), 19.0);
+    assert_eq!(x("Prev", 0), 19.0);
+    // Up sits over Down.
+    assert_eq!(x("Up", 4), x("Down", 5));
+    assert_eq!(x("Ins", 1), x("Left", 5));
+}
+
+#[test]
+fn each_usb_id_picks_its_own_keyboard() {
+    let (v4, _) = find_by_usb(0x1532, 0x02B3).unwrap();
+    let (elite, id) = find_by_usb(0x1532, 0x0226).unwrap();
+    assert_eq!(elite.id, "razer-huntsman-elite");
+    assert_eq!(id.transport, Transport::Wired);
+    assert_ne!(v4.id, elite.id);
+}
+
+#[test]
+fn detect_follows_the_keyboard_on_the_bus() {
+    let dir = std::env::temp_dir().join(format!("sw-detect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        sidewinder_devices::detect(&dir).id,
+        builtin()[0].id,
+        "nothing attached: the first definition"
+    );
+    let plug = |name: &str, pid: &str| {
+        let d = dir.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("idVendor"), "1532\n").unwrap();
+        std::fs::write(d.join("idProduct"), format!("{pid}\n")).unwrap();
+    };
+    plug("1-1", "0226");
+    assert_eq!(sidewinder_devices::detect(&dir).id, "razer-huntsman-elite");
     std::fs::remove_dir_all(&dir).unwrap();
 }

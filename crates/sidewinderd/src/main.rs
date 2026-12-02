@@ -51,9 +51,8 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Args) -> Result<(), String> {
-    let device = sidewinder_devices::builtin()
-        .first()
-        .ok_or("no device definitions are built in")?;
+    // The keyboard that is plugged in, or the first definition when none is.
+    let device = sidewinder_devices::detect(std::path::Path::new(sidewinder_devices::SYSFS_USB));
     let mut options = Options::default();
     let mut server: Option<Arc<OpenRgbServer>> = None;
     let backend: Box<dyn Backend> = match args.backend {

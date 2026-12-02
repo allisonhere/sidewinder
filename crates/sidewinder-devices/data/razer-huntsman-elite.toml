@@ -1,0 +1,189 @@
+# Razer Huntsman Elite (wired 1532:0226).
+#
+# Provenance
+#   matrix / LED names / gap cells: computed from OpenRGB's own layout code
+#   (Controllers/RazerController/RazerDevices.cpp `huntsman_elite_device` and
+#   `razer_huntsman_common_layout`, KeyboardLayoutManager, ANSI QWERTY), not read
+#   from a keyboard. The same method reproduces the BlackWidow V4 Pro 75% dump
+#   exactly. Derived from OpenRGB, GPL-2.0-or-later.
+#   UNVERIFIED: nobody has run this definition on a Huntsman Elite yet.
+#   key widths / gaps: standard full-size ANSI key units, PROVISIONAL, not measured.
+#   The 4 media keys sit above the number pad; the volume wheel has no LED of its own.
+#   matrix rows 6..8 are the edge underglow zone ("Underglow LED 1".."66" in
+#   OpenRGB, 3 x 22). Its physical layout is unknown and it does not fit the
+#   left/right strip model, so it is not listed under `underglow`: those cells
+#   stay gaps, and the edge lighting is left to the firmware effects.
+
+id = "razer-huntsman-elite"
+name = "Razer Huntsman Elite"
+vendor = "razer"
+driver = "razer-extended-matrix"
+openrgb_name = "Razer Huntsman Elite"
+layout_status = "provisional"
+
+usb = [
+  { vid = 0x1532, pid = 0x0226, transport = "wired" },
+]
+
+hw_effects = ["static", "breathing", "spectrum", "wave", "reactive", "starlight"]
+
+underglow = []
+
+[matrix]
+rows = 9
+cols = 22
+
+# Raw speed bytes: LOWER = FASTER. Copied from the BlackWidow V4 Pro 75% and not
+# yet checked on this keyboard.
+[speed.wave]
+fastest = 0x10
+slowest = 0xF0
+provisional = true
+
+[speed.reactive]
+fastest = 1
+slowest = 4
+
+[speed.starlight]
+fastest = 1
+slowest = 3
+
+# Row 0
+[[rows]]
+keys = [
+  { label = "Esc", col = 1, w = 1, openrgb = "Key: Escape" },
+  { label = "F1", col = 3, w = 1, gap = 1, openrgb = "Key: F1" },
+  { label = "F2", col = 4, w = 1, openrgb = "Key: F2" },
+  { label = "F3", col = 5, w = 1, openrgb = "Key: F3" },
+  { label = "F4", col = 6, w = 1, openrgb = "Key: F4" },
+  { label = "F5", col = 7, w = 1, gap = 0.5, openrgb = "Key: F5" },
+  { label = "F6", col = 8, w = 1, openrgb = "Key: F6" },
+  { label = "F7", col = 9, w = 1, openrgb = "Key: F7" },
+  { label = "F8", col = 10, w = 1, openrgb = "Key: F8" },
+  { label = "F9", col = 11, w = 1, gap = 0.5, openrgb = "Key: F9" },
+  { label = "F10", col = 12, w = 1, openrgb = "Key: F10" },
+  { label = "F11", col = 13, w = 1, openrgb = "Key: F11" },
+  { label = "F12", col = 14, w = 1, openrgb = "Key: F12" },
+  { label = "Prt", col = 15, w = 1, gap = 0.5, openrgb = "Key: Print Screen" },
+  { label = "Scr", col = 16, w = 1, openrgb = "Key: Scroll Lock" },
+  { label = "Brk", col = 17, w = 1, openrgb = "Key: Pause/Break" },
+  { label = "Prev", col = 18, w = 1, gap = 0.5, openrgb = "Key: Media Previous" },
+  { label = "Play", col = 19, w = 1, openrgb = "Key: Media Play/Pause" },
+  { label = "Next", col = 20, w = 1, openrgb = "Key: Media Next" },
+  { label = "Mute", col = 21, w = 1, openrgb = "Key: Media Mute" },
+]
+
+# Row 1
+[[rows]]
+keys = [
+  { label = "`", col = 1, w = 1, openrgb = "Key: `" },
+  { label = "1", col = 2, w = 1, openrgb = "Key: 1" },
+  { label = "2", col = 3, w = 1, openrgb = "Key: 2" },
+  { label = "3", col = 4, w = 1, openrgb = "Key: 3" },
+  { label = "4", col = 5, w = 1, openrgb = "Key: 4" },
+  { label = "5", col = 6, w = 1, openrgb = "Key: 5" },
+  { label = "6", col = 7, w = 1, openrgb = "Key: 6" },
+  { label = "7", col = 8, w = 1, openrgb = "Key: 7" },
+  { label = "8", col = 9, w = 1, openrgb = "Key: 8" },
+  { label = "9", col = 10, w = 1, openrgb = "Key: 9" },
+  { label = "0", col = 11, w = 1, openrgb = "Key: 0" },
+  { label = "-", col = 12, w = 1, openrgb = "Key: -" },
+  { label = "=", col = 13, w = 1, openrgb = "Key: =" },
+  { label = "Bksp", col = 14, w = 2, openrgb = "Key: Backspace" },
+  { label = "Ins", col = 15, w = 1, gap = 0.5, openrgb = "Key: Insert" },
+  { label = "Hom", col = 16, w = 1, openrgb = "Key: Home" },
+  { label = "PgUp", col = 17, w = 1, openrgb = "Key: Page Up" },
+  { label = "Num", col = 18, w = 1, gap = 0.5, openrgb = "Key: Num Lock" },
+  { label = "/", col = 19, w = 1, openrgb = "Key: Number Pad /" },
+  { label = "*", col = 20, w = 1, openrgb = "Key: Number Pad *" },
+  { label = "-", col = 21, w = 1, openrgb = "Key: Number Pad -" },
+]
+
+# Row 2
+[[rows]]
+keys = [
+  { label = "Tab", col = 1, w = 1.5, openrgb = "Key: Tab" },
+  { label = "Q", col = 2, w = 1, openrgb = "Key: Q" },
+  { label = "W", col = 3, w = 1, openrgb = "Key: W" },
+  { label = "E", col = 4, w = 1, openrgb = "Key: E" },
+  { label = "R", col = 5, w = 1, openrgb = "Key: R" },
+  { label = "T", col = 6, w = 1, openrgb = "Key: T" },
+  { label = "Y", col = 7, w = 1, openrgb = "Key: Y" },
+  { label = "U", col = 8, w = 1, openrgb = "Key: U" },
+  { label = "I", col = 9, w = 1, openrgb = "Key: I" },
+  { label = "O", col = 10, w = 1, openrgb = "Key: O" },
+  { label = "P", col = 11, w = 1, openrgb = "Key: P" },
+  { label = "[", col = 12, w = 1, openrgb = "Key: [" },
+  { label = "]", col = 13, w = 1, openrgb = "Key: ]" },
+  { label = "\\", col = 14, w = 1.5, openrgb = "Key: \\ (ANSI)" },
+  { label = "Del", col = 15, w = 1, gap = 0.5, openrgb = "Key: Delete" },
+  { label = "End", col = 16, w = 1, openrgb = "Key: End" },
+  { label = "PgDn", col = 17, w = 1, openrgb = "Key: Page Down" },
+  { label = "7", col = 18, w = 1, gap = 0.5, openrgb = "Key: Number Pad 7" },
+  { label = "8", col = 19, w = 1, openrgb = "Key: Number Pad 8" },
+  { label = "9", col = 20, w = 1, openrgb = "Key: Number Pad 9" },
+  { label = "+", col = 21, w = 1, openrgb = "Key: Number Pad +" },
+]
+
+# Row 3
+[[rows]]
+keys = [
+  { label = "Caps", col = 1, w = 1.75, openrgb = "Key: Caps Lock" },
+  { label = "A", col = 2, w = 1, openrgb = "Key: A" },
+  { label = "S", col = 3, w = 1, openrgb = "Key: S" },
+  { label = "D", col = 4, w = 1, openrgb = "Key: D" },
+  { label = "F", col = 5, w = 1, openrgb = "Key: F" },
+  { label = "G", col = 6, w = 1, openrgb = "Key: G" },
+  { label = "H", col = 7, w = 1, openrgb = "Key: H" },
+  { label = "J", col = 8, w = 1, openrgb = "Key: J" },
+  { label = "K", col = 9, w = 1, openrgb = "Key: K" },
+  { label = "L", col = 10, w = 1, openrgb = "Key: L" },
+  { label = ";", col = 11, w = 1, openrgb = "Key: ;" },
+  { label = "'", col = 12, w = 1, openrgb = "Key: '" },
+  { label = "Enter", col = 14, w = 2.25, openrgb = "Key: Enter" },
+  { label = "4", col = 18, w = 1, gap = 4, openrgb = "Key: Number Pad 4" },
+  { label = "5", col = 19, w = 1, openrgb = "Key: Number Pad 5" },
+  { label = "6", col = 20, w = 1, openrgb = "Key: Number Pad 6" },
+]
+
+# Row 4
+[[rows]]
+keys = [
+  { label = "Shift", col = 1, w = 2.25, openrgb = "Key: Left Shift" },
+  { label = "Z", col = 3, w = 1, openrgb = "Key: Z" },
+  { label = "X", col = 4, w = 1, openrgb = "Key: X" },
+  { label = "C", col = 5, w = 1, openrgb = "Key: C" },
+  { label = "V", col = 6, w = 1, openrgb = "Key: V" },
+  { label = "B", col = 7, w = 1, openrgb = "Key: B" },
+  { label = "N", col = 8, w = 1, openrgb = "Key: N" },
+  { label = "M", col = 9, w = 1, openrgb = "Key: M" },
+  { label = ",", col = 10, w = 1, openrgb = "Key: ," },
+  { label = ".", col = 11, w = 1, openrgb = "Key: ." },
+  { label = "/", col = 12, w = 1, openrgb = "Key: /" },
+  { label = "Shift", col = 14, w = 2.75, openrgb = "Key: Right Shift" },
+  { label = "Up", col = 16, w = 1, gap = 1.5, openrgb = "Key: Up Arrow" },
+  { label = "1", col = 18, w = 1, gap = 1.5, openrgb = "Key: Number Pad 1" },
+  { label = "2", col = 19, w = 1, openrgb = "Key: Number Pad 2" },
+  { label = "3", col = 20, w = 1, openrgb = "Key: Number Pad 3" },
+  { label = "Ent", col = 21, w = 1, openrgb = "Key: Number Pad Enter" },
+]
+
+# Row 5
+[[rows]]
+keys = [
+  { label = "Ctrl", col = 1, w = 1.25, openrgb = "Key: Left Control" },
+  { label = "Win", col = 2, w = 1.25, openrgb = "Key: Left Windows" },
+  { label = "Alt", col = 3, w = 1.25, openrgb = "Key: Left Alt" },
+  { label = "Space", col = 7, w = 6.25, openrgb = "Key: Space" },
+  { label = "Alt", col = 11, w = 1.25, openrgb = "Key: Right Alt" },
+  { label = "Fn", col = 12, w = 1.25, openrgb = "Key: Right Fn" },
+  { label = "Menu", col = 13, w = 1.25, openrgb = "Key: Menu" },
+  { label = "Ctrl", col = 14, w = 1.25, openrgb = "Key: Right Control" },
+  { label = "Left", col = 15, w = 1, gap = 0.5, openrgb = "Key: Left Arrow" },
+  { label = "Down", col = 16, w = 1, openrgb = "Key: Down Arrow" },
+  { label = "Right", col = 17, w = 1, openrgb = "Key: Right Arrow" },
+  { label = "0", col = 19, w = 2, gap = 0.5, openrgb = "Key: Number Pad 0" },
+  { label = ".", col = 20, w = 1, openrgb = "Key: Number Pad ." },
+]
+
+# Rows 6..8: the underglow zone, no keys.

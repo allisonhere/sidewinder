@@ -144,6 +144,10 @@ impl App {
     #[must_use]
     pub fn new(ctx: &Context) -> Self {
         let mut app = Self::with_socket(ctx, sidewinder_ipc::socket_path());
+        // The keyboard that is plugged in. Tests keep the first definition so
+        // they do not depend on the machine they run on.
+        app.device =
+            sidewinder_devices::detect(std::path::Path::new(sidewinder_devices::SYSFS_USB));
         app.restore(ctx, Storage::default_location());
         app
     }

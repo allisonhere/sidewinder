@@ -124,12 +124,16 @@ pub struct KeyDef {
     /// Width in key units (1.0 = one standard key).
     #[serde(default = "one")]
     pub w: f32,
+    /// Empty space before the key, in key units (0 = touching the previous key).
+    #[serde(default)]
+    pub gap: f32,
     /// LED name as the OpenRGB backend reports it.
     pub openrgb: String,
 }
 
-/// One physical row of keys, left to right with no gaps. The index of the row
-/// in [`DeviceDef::rows`] is both its matrix row and its vertical position.
+/// One physical row of keys, left to right. Space between keys is each key's
+/// `gap`. The index of the row in [`DeviceDef::rows`] is both its matrix row and
+/// its vertical position.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyRow {
@@ -186,7 +190,8 @@ pub struct DeviceDef {
     pub matrix: Matrix,
     /// Underglow LEDs.
     pub underglow: Vec<UnderglowLed>,
-    /// Key rows, top to bottom. One entry per matrix row.
+    /// Key rows, top to bottom; row `n` is matrix row `n`. A matrix may have
+    /// more rows than this for LEDs that are not keys.
     pub rows: Vec<KeyRow>,
 }
 
@@ -199,7 +204,7 @@ pub enum DefError {
     /// The matrix has no rows or no columns.
     #[error("matrix must have at least one row and one column")]
     EmptyMatrix,
-    /// The number of key rows differs from the matrix row count.
+    /// More key rows are listed than the matrix has rows.
     #[error("matrix has {expected} rows but {found} key rows are listed")]
     RowCount {
         /// Matrix rows.
@@ -239,6 +244,9 @@ pub enum DefError {
     /// A key width is zero, negative or not finite.
     #[error("key `{0}` has an invalid width")]
     BadWidth(String),
+    /// A gap before a key is negative or not finite.
+    #[error("key `{0}` has an invalid gap")]
+    BadGap(String),
     /// An underglow position is listed twice.
     #[error("underglow {side:?} {index} is listed more than once")]
     DuplicateUnderglow {
@@ -268,7 +276,7 @@ impl DeviceDef {
         if rows == 0 || cols == 0 {
             return Err(DefError::EmptyMatrix);
         }
-        if self.rows.len() != usize::from(rows) {
+        if self.rows.len() > usize::from(rows) {
             return Err(DefError::RowCount {
                 expected: usize::from(rows),
                 found: self.rows.len(),
@@ -282,6 +290,9 @@ impl DeviceDef {
             for key in &key_row.keys {
                 if !(key.w.is_finite() && key.w > 0.0) {
                     return Err(DefError::BadWidth(key.label.clone()));
+                }
+                if !(key.gap.is_finite() && key.gap >= 0.0) {
+                    return Err(DefError::BadGap(key.label.clone()));
                 }
                 register(
                     &mut cells,
@@ -356,11 +367,13 @@ impl DeviceDef {
         table
     }
 
-    /// Place every key in key units. Keys run left to right from x = 0.
+    /// Place every key in key units. Keys run left to right from x = 0, each
+    /// after its own gap.
     pub fn key_rects(&self) -> impl Iterator<Item = KeyRect<'_>> {
         self.rows.iter().enumerate().flat_map(|(row, key_row)| {
             let mut x = 0.0_f32;
             key_row.keys.iter().map(move |key| {
+                x += key.gap;
                 let rect = KeyRect {
                     key,
                     row: u8::try_from(row).unwrap_or(u8::MAX),
@@ -375,13 +388,13 @@ impl DeviceDef {
         })
     }
 
-    /// Width of the widest key row and the row count, in key units.
+    /// Width of the widest key row and the number of key rows, in key units.
     #[must_use]
     pub fn layout_extent(&self) -> (f32, f32) {
         let width = self
             .rows
             .iter()
-            .map(|row| row.keys.iter().map(|key| key.w).sum::<f32>())
+            .map(|row| row.keys.iter().map(|key| key.gap + key.w).sum::<f32>())
             .fold(0.0, f32::max);
         (width, self.rows.len() as f32)
     }
