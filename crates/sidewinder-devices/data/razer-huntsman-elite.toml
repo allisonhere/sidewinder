@@ -7,9 +7,10 @@
 #   from a keyboard. The same method reproduces the BlackWidow V4 Pro 75% dump
 #   exactly. Derived from OpenRGB, GPL-2.0-or-later.
 #   Run on a real Huntsman Elite (2026-12-02): Vertical rainbow, a streamed
-#   software effect, applied and lit the board. Reactive and Starlight do not
-#   work (see hw_effects). Not yet checked: Static, Breathing, Spectrum, Wave,
-#   Custom keys, the key names against a live OpenRGB list.
+#   software effect, applied and lit the board. Reactive and Starlight failed
+#   until OpenRGB was patched (see hw_effects). Not yet checked: Static,
+#   Breathing, Spectrum, Wave, Reactive, Starlight, Custom keys, the key names
+#   against a live OpenRGB list.
 #   key widths / gaps: standard full-size ANSI key units, PROVISIONAL, not measured.
 #   The 4 media keys sit above the number pad; the volume wheel has no LED of its own.
 #   matrix rows 6..8 are the edge underglow zone ("Underglow LED 1".."66" in
@@ -28,10 +29,11 @@ usb = [
   { vid = 0x1532, pid = 0x0226, transport = "wired" },
 ]
 
-# Reactive and Starlight are left out: OpenRGB only offers them for the BlackWidow
-# V4 Pro 75% (RazerController.cpp SupportsReactive / SupportsStarlight), and on
-# this board applying them failed (reported 2026-12-02).
-hw_effects = ["static", "breathing", "spectrum", "wave"]
+# Reactive and Starlight need the Elite's PID in OpenRGB's SupportsReactive() and
+# SupportsStarlight() (RazerController.cpp); stock OpenRGB offers them only on the
+# BlackWidow V4 Pro 75%. openrazer sends the same extended-matrix commands to the
+# Elite. Not yet confirmed on this board.
+hw_effects = ["static", "breathing", "spectrum", "wave", "reactive", "starlight"]
 
 underglow = []
 
@@ -46,6 +48,13 @@ fastest = 0x10
 slowest = 0xF0
 provisional = true
 
+[speed.reactive]
+fastest = 1
+slowest = 4
+
+[speed.starlight]
+fastest = 1
+slowest = 3
 
 # Row 0
 [[rows]]
