@@ -22,6 +22,14 @@ done
 install -m 0644 packaging/sidewinderd.service "$unit_dir/sidewinderd.service"
 systemctl --user daemon-reload
 
+# Launcher, Omarchy quick-apply menu and desktop entry.
+for script in sidewinder sidewinder-lighting-menu; do
+    install -m 0755 "packaging/$script" "$bin/$script"
+done
+mkdir -p "$HOME/.local/share/applications"
+install -m 0644 packaging/sidewinder.desktop "$HOME/.local/share/applications/sidewinder.desktop"
+python3 packaging/menu-extension.py
+
 if [[ "${1:-}" == "--enable" ]]; then
     systemctl --user enable --now sidewinderd.service
     echo "sidewinderd is running. Try: sidewinderctl status"

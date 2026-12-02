@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Omarchy quick-apply: pick a saved lighting profile and send it to the
+# keyboard through sidewinderd.
+set -euo pipefail
+
+notify() { notify-send "$@" 2>/dev/null || true; }
+
+systemctl --user start sidewinderd.service 2>/dev/null || true
+
+profiles_json=$(sidewinderctl --json profiles 2>/dev/null) || {
+  notify -u critical "Sidewinder" "The keyboard service is not running. Start it with: systemctl --user start sidewinderd"
+  exit 1
+}
+
+if ! jq -e '.profiles | length > 0' <<<"$profiles_json" >/dev/null 2>&1; then
+  notify -u critical "Sidewinder" "No saved profiles to apply."
+  exit 1
+fi
+
+# omarchy-menu-select rows are "<glyph>\t<label>\t<subtext>"; the picker
+# returns "<label>\t<subtext>", so the profile is found again by name.
+GLYPH=$'\xf3\xb0\x8c\x8c' # U+F030C nf-md-keyboard
+
+choice=$(jq -r --arg g "$GLYPH" \
+  '.profiles[] | "\($g)\t\(.name)\t\(.settings.effect), \(.settings.brightness)%"' \
+  <<<"$profiles_json" | omarchy-menu-select "Apply lighting profile") || exit 0
+
+name=${choice%%$'\t'*}
+id=$(jq -r --arg n "$name" '.profiles[] | select(.name == $n) | .id' <<<"$profiles_json" | head -n1)
+if [[ -z $id ]]; then
+  notify -u critical "Sidewinder" "Could not find the profile: $name"
+  exit 1
+fi
+
+if output=$(sidewinderctl apply-profile "$id" 2>&1); then
+  notify "Sidewinder" "Applied: $name"
+else
+  notify -u critical "Sidewinder" "${output#sidewinderctl: }"
+  exit 1
+fi

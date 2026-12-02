@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Sidewinder
+Comment=Keyboard lighting control
+Exec=sidewinder
+Icon=input-keyboard
+Terminal=false
+StartupNotify=true
+StartupWMClass=sidewinder
+Categories=Utility;Settings;
