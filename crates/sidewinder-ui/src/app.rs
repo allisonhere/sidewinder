@@ -28,6 +28,9 @@ const NAV_COMPACT_WIDTH: f32 = 148.0;
 /// Window width below which the navigation rail uses its compact width.
 const NAV_COMPACT_BELOW: f32 = 860.0;
 const APPLY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Enter);
+/// The logo's side in the navigation rail, in points.
+const LOGO_SIZE: f32 = 28.0;
+const LOGO_PNG: &[u8] = include_bytes!("../assets/logo-96.png");
 const ACCENT_PRESETS: [Rgb; 6] = [
     Rgb::new(0x00, 0xaa, 0xff),
     Rgb::new(0x00, 0xd5, 0xff),
@@ -102,6 +105,7 @@ pub struct App {
     profiles: ProfilesState,
     applied_at: Option<f64>,
     overflows: bool,
+    logo: egui::TextureHandle,
     service: Service,
     connection: Connection,
     /// What was sent and not yet answered.
@@ -121,6 +125,16 @@ pub struct App {
     theme_dir: Option<std::path::PathBuf>,
     theme_stamp: Option<String>,
     next_theme_check: f64,
+}
+
+/// Upload the embedded logo as a texture.
+fn load_logo(ctx: &Context) -> egui::TextureHandle {
+    let icon = eframe::icon_data::from_png_bytes(LOGO_PNG).expect("the embedded logo is a PNG");
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [icon.width as usize, icon.height as usize],
+        &icon.rgba,
+    );
+    ctx.load_texture("sidewinder-logo", image, egui::TextureOptions::LINEAR)
 }
 
 impl App {
@@ -144,7 +158,9 @@ impl App {
         let appearance = Appearance::default();
         let palette = Palette::generate(appearance.resolve(omarchy));
         theme::apply(ctx, &palette);
+        let logo = load_logo(ctx);
         Self {
+            logo,
             device,
             screen: Screen::Lighting,
             appearance,
@@ -485,6 +501,11 @@ impl App {
         ui.add_space(space::SM);
         ui.horizontal(|ui| {
             ui.add_space(space::SM);
+            ui.add(
+                egui::Image::new(&self.logo)
+                    .fit_to_exact_size(egui::Vec2::splat(LOGO_SIZE))
+                    .alt_text("Sidewinder logo"),
+            );
             ui.label(
                 RichText::new("Sidewinder")
                     .font(semibold(size::SUBTITLE))
