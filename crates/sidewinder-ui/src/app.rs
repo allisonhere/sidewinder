@@ -499,6 +499,18 @@ impl App {
     fn nav(&mut self, ui: &mut Ui) {
         let p = self.palette;
         ui.add_space(space::SM);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), LOGO_SIZE),
+            Layout::top_down(Align::Center),
+            |ui| {
+                ui.add(
+                    egui::Image::new(&self.logo)
+                        .fit_to_exact_size(egui::Vec2::splat(LOGO_SIZE))
+                        .alt_text("Sidewinder logo"),
+                );
+            },
+        );
+        ui.add_space(space::SM);
         ui.horizontal(|ui| {
             ui.add_space(space::SM);
             ui.label(
@@ -513,20 +525,6 @@ impl App {
                 self.screen = screen;
             }
         }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.add_space(space::SM);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), LOGO_SIZE),
-                Layout::top_down(Align::Center),
-                |ui| {
-                    ui.add(
-                        egui::Image::new(&self.logo)
-                            .fit_to_exact_size(egui::Vec2::splat(LOGO_SIZE))
-                            .alt_text("Sidewinder logo"),
-                    );
-                },
-            );
-        });
     }
 
     fn appearance_menu(&mut self, row: &egui::Response) {
