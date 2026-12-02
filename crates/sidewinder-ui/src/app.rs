@@ -29,8 +29,8 @@ const NAV_COMPACT_WIDTH: f32 = 148.0;
 const NAV_COMPACT_BELOW: f32 = 860.0;
 const APPLY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Enter);
 /// The logo's side in the navigation rail, in points.
-const LOGO_SIZE: f32 = 28.0;
-const LOGO_PNG: &[u8] = include_bytes!("../assets/logo-96.png");
+const LOGO_SIZE: f32 = 112.0;
+const LOGO_PNG: &[u8] = include_bytes!("../../../packaging/icons/256x256/sidewinder.png");
 const ACCENT_PRESETS: [Rgb; 6] = [
     Rgb::new(0x00, 0xaa, 0xff),
     Rgb::new(0x00, 0xd5, 0xff),
@@ -501,11 +501,6 @@ impl App {
         ui.add_space(space::SM);
         ui.horizontal(|ui| {
             ui.add_space(space::SM);
-            ui.add(
-                egui::Image::new(&self.logo)
-                    .fit_to_exact_size(egui::Vec2::splat(LOGO_SIZE))
-                    .alt_text("Sidewinder logo"),
-            );
             ui.label(
                 RichText::new("Sidewinder")
                     .font(semibold(size::SUBTITLE))
@@ -521,6 +516,16 @@ impl App {
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.add_space(space::SM);
             self.appearance_menu(ui);
+            ui.add_space(space::SM);
+            Frame::NONE
+                .inner_margin(Margin::symmetric(space::SM as i8, 0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Image::new(&self.logo)
+                            .fit_to_exact_size(egui::Vec2::splat(LOGO_SIZE))
+                            .alt_text("Sidewinder logo"),
+                    );
+                });
         });
     }
 
