@@ -28,6 +28,12 @@ for script in sidewinder sidewinder-lighting-menu; do
 done
 mkdir -p "$HOME/.local/share/applications"
 install -m 0644 packaging/sidewinder.desktop "$HOME/.local/share/applications/sidewinder.desktop"
+for size in 256x256 512x512; do
+    icon_dir="$HOME/.local/share/icons/hicolor/$size/apps"
+    mkdir -p "$icon_dir"
+    install -m 0644 "packaging/icons/$size/sidewinder.png" "$icon_dir/sidewinder.png"
+done
+gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 python3 packaging/menu-extension.py
 
 if [[ "${1:-}" == "--enable" ]]; then
