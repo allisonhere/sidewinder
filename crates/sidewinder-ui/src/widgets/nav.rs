@@ -67,3 +67,44 @@ pub fn nav_item(ui: &mut Ui, label: &str, selected: bool) -> Response {
     }
     response
 }
+
+/// A square icon button with a gear, for settings that are not a page. `label`
+/// names it for screen readers.
+pub fn settings_button(ui: &mut Ui, label: &str) -> Response {
+    const SIDE: f32 = 36.0;
+    const TEETH: usize = 8;
+    let p = palette(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(SIDE), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+
+    let corner = CornerRadius::same(radius::CONTROL);
+    if response.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, corner, color(p.pressed));
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, corner, color(p.hover));
+    }
+    let ink = color(if response.hovered() || response.has_focus() {
+        p.text
+    } else {
+        p.text_muted
+    });
+    let stroke = Stroke::new(1.6, ink);
+    let centre = rect.center();
+    let (outer, root, hub) = (10.0_f32, 7.4_f32, 3.2_f32);
+    // Each tooth is a trapezoid: two points on the root circle, two on the tip.
+    let step = std::f32::consts::TAU / TEETH as f32;
+    let mut outline = Vec::with_capacity(TEETH * 4);
+    for tooth in 0..TEETH {
+        let mid = step * tooth as f32;
+        for (offset, radius) in [(-0.3, root), (-0.16, outer), (0.16, outer), (0.3, root)] {
+            let angle = mid + offset * step;
+            outline.push(centre + Vec2::angled(angle) * radius);
+        }
+    }
+    ui.painter().add(egui::Shape::closed_line(outline, stroke));
+    ui.painter().circle_stroke(centre, hub, stroke);
+    if response.has_focus() {
+        paint_focus(ui, rect, f32::from(radius::CONTROL));
+    }
+    response
+}

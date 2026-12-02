@@ -21,7 +21,7 @@ use crate::theme::{
     self, AccentChoice, Appearance, ManualMode, Palette, ThemeInput, ThemeSource, color, omarchy,
     semibold,
 };
-use crate::widgets::{ChipTone, chip, nav_item, primary_button, shortcut_hint};
+use crate::widgets::{ChipTone, chip, nav_item, primary_button, settings_button, shortcut_hint};
 
 const NAV_WIDTH: f32 = 208.0;
 const NAV_COMPACT_WIDTH: f32 = 148.0;
@@ -532,7 +532,13 @@ impl App {
     }
 
     fn appearance_menu(&mut self, ui: &mut Ui) {
-        let row = nav_item(ui, "Appearance", false);
+        let row = ui
+            .allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 36.0),
+                Layout::top_down(Align::Center),
+                |ui| settings_button(ui, "Appearance"),
+            )
+            .inner;
         egui::Popup::menu(&row)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
