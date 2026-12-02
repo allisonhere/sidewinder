@@ -128,6 +128,10 @@ fn run(args: Args) -> Result<(), String> {
         socket.display()
     );
     let served = serve(&daemon, &listener, &shutdown);
+    // Whatever ended the server, everything else must end too, and a recovery
+    // in progress must give up instead of holding the shutdown for minutes.
+    shutdown.store(true, Ordering::Release);
+    daemon.request_stop();
     drop(watcher);
     let _ = ticker.join();
     daemon.shutdown();

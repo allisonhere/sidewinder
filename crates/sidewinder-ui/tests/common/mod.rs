@@ -63,6 +63,12 @@ pub struct TestDaemon {
 impl TestDaemon {
     /// Start a daemon with the built-in profiles and a connected keyboard.
     pub fn start() -> Self {
+        Self::start_with(sidewinderd::Persistence::Memory)
+    }
+
+    /// Start a daemon with the built-in profiles that keeps profile changes
+    /// in `persistence`. `Persistence::Locked(..)` refuses every change.
+    pub fn start_with(persistence: sidewinderd::Persistence) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("sidewinder.sock");
         let backend = RecordingBackend::new();
@@ -70,7 +76,7 @@ impl TestDaemon {
             &sidewinder_devices::builtin()[0],
             Box::new(backend.clone()),
             sidewinder_profiles::Collection::seeded(),
-            sidewinderd::Persistence::Memory,
+            persistence,
             sidewinderd::Options::default(),
         ));
         let listener = sidewinderd::bind(&socket).unwrap();
@@ -99,7 +105,10 @@ impl Drop for TestDaemon {
     }
 }
 
-/// Step frames until the app has no request waiting for the daemon.
+/// Step frames until the app has no request waiting for the daemon. Every
+/// frame is a quarter second of simulated time, and the daemon takes up to
+/// 25 ms to notice a connection, so the wait between frames is long enough to
+/// keep timers (the status poll, the "Applied" flash) from running out.
 pub fn settle(harness: &mut Harness<'_, App>) {
     let start = Instant::now();
     loop {
@@ -111,7 +120,7 @@ pub fn settle(harness: &mut Harness<'_, App>) {
             start.elapsed() < Duration::from_secs(5),
             "the daemon never answered"
         );
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -129,12 +138,22 @@ pub fn harness_with(size: Vec2, theme: ThemeInput, accent: AccentChoice) -> Harn
 /// The default test app connected to `daemon`, with the answer to its first
 /// status request already in.
 pub fn harness_online(daemon: &TestDaemon) -> Harness<'static, App> {
-    harness_at(
-        Vec2::new(1180.0, 760.0),
-        ThemeInput::FALLBACK_DARK,
-        AccentChoice::Theme,
-        daemon.socket.clone(),
-    )
+    harness_online_sized(daemon, Vec2::new(1180.0, 760.0))
+}
+
+/// Like [`harness_online`], in a window of `size`.
+pub fn harness_online_sized(daemon: &TestDaemon, size: Vec2) -> Harness<'static, App> {
+    harness_online_themed(daemon, size, ThemeInput::FALLBACK_DARK, AccentChoice::Theme)
+}
+
+/// Like [`harness_online`], in a window of `size` following `theme`.
+pub fn harness_online_themed(
+    daemon: &TestDaemon,
+    size: Vec2,
+    theme: ThemeInput,
+    accent: AccentChoice,
+) -> Harness<'static, App> {
+    harness_at(size, theme, accent, daemon.socket.clone())
 }
 
 fn harness_at(
@@ -212,4 +231,28 @@ pub fn speed(settings: &Settings) -> i32 {
         Value::Int(n) => n,
         other => panic!("speed is not a number: {other:?}"),
     }
+}
+
+/// The daemon's profiles and the id of the active one, read the way any other
+/// client would.
+pub fn daemon_profiles(daemon: &TestDaemon) -> (Vec<sidewinder_ipc::ProfileWire>, Option<String>) {
+    match sidewinder_ipc::request(
+        &daemon.socket,
+        &sidewinder_ipc::Request::Profiles,
+        Duration::from_secs(5),
+    )
+    .unwrap()
+    {
+        sidewinder_ipc::Response::Profiles { profiles, active } => (profiles, active),
+        other => panic!("expected the profiles, got {other:?}"),
+    }
+}
+
+/// The names of the daemon's profiles, in order.
+pub fn daemon_names(daemon: &TestDaemon) -> Vec<String> {
+    daemon_profiles(daemon)
+        .0
+        .into_iter()
+        .map(|p| p.name)
+        .collect()
 }

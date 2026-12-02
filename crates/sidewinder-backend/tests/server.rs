@@ -287,11 +287,16 @@ fn it_adopts_an_external_server_with_controllers_and_does_not_spawn() {
     assert!(fake.args().is_empty());
     assert!(sdk.connections() >= 1);
 
-    // Not ours to kill: stop and restart leave it alone and adopted.
+    // Not ours to kill: stop leaves it running but ends the watch, and a
+    // restart request while idle does nothing.
     server.stop();
     server.restart("test");
     thread::sleep(Duration::from_millis(100));
-    assert!(server.is_up());
+    assert!(!server.is_up(), "stopped means idle, even when adopted");
+    assert_eq!(server.spawn_count(), 0);
+    assert!(sdk.connections() >= 1, "the external server was left alone");
+    server.ensure_running();
+    assert!(server.is_up(), "asking again adopts it again");
     assert_eq!(server.spawn_count(), 0);
 }
 
@@ -308,6 +313,27 @@ fn an_adopted_server_that_goes_away_is_replaced_by_our_own() {
     wait_for_spawns(&server, 1);
     fake.wait_for_pid();
     assert!(fake.args().contains(&port.to_string()));
+}
+
+#[test]
+fn stopping_while_an_external_server_is_adopted_ends_the_watch_for_good() {
+    let fake = Fake::long_running();
+    let sdk = FakeSdk::start(Some(1));
+    let port = sdk.port;
+    // A short re-check interval: a monitor that was left running would spawn
+    // our own server soon after the external one disappears.
+    let server = OpenRgbServer::new(&fake.config(port), timings(20, 100, 5000));
+    server.ensure_running();
+    assert!(server.is_up());
+    server.stop();
+    assert!(!server.is_up(), "stopped means idle");
+    drop(sdk);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        server.spawn_count(),
+        0,
+        "a stopped supervisor starts nothing"
+    );
 }
 
 #[test]

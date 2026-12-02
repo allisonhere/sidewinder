@@ -172,14 +172,19 @@ struct Shared {
 
 /// State touched by one request at a time.
 struct Ops {
-    profiles: Collection,
-    persistence: Persistence,
     runner: Option<Runner>,
     /// Bumped by every client request that changes the lighting, so a recovery
     /// in progress can tell that someone else took over.
     generation: u64,
     /// What to put back if the stream has to be restarted.
     resume: Option<Resume>,
+}
+
+/// The saved profiles, under their own lock so listing and editing them never
+/// waits for a recovery that holds [`Ops`].
+struct Library {
+    profiles: Collection,
+    persistence: Persistence,
 }
 
 /// A streamed picture that recovery may have to restore.
@@ -204,7 +209,10 @@ pub struct Daemon {
     backend: Arc<Mutex<Box<dyn Backend>>>,
     shared: Arc<Mutex<Shared>>,
     ops: Mutex<Ops>,
+    library: Mutex<Library>,
     options: Options,
+    /// Set when the daemon is shutting down: waits end and recoveries give up.
+    stopping: AtomicBool,
     server: Option<Arc<dyn ServerControl>>,
     recovering: AtomicBool,
     ticks: Mutex<Ticks>,
@@ -226,9 +234,12 @@ impl Daemon {
             layout: Arc::new(Layout::from_device(device)),
             backend: Arc::new(Mutex::new(backend)),
             shared: Arc::new(Mutex::new(Shared::default())),
-            ops: Mutex::new(Ops {
+            library: Mutex::new(Library {
                 profiles,
                 persistence,
+            }),
+            stopping: AtomicBool::new(false),
+            ops: Mutex::new(Ops {
                 runner: None,
                 generation: 0,
                 resume: None,
@@ -248,8 +259,30 @@ impl Daemon {
         self
     }
 
+    /// Tell waiting recoveries and apply requests to give up. Call it before
+    /// waiting for threads that may be inside [`recover`](Self::recover).
+    pub fn request_stop(&self) {
+        self.stopping.store(true, Ordering::Release);
+    }
+
+    /// Sleep for `duration`, in short slices. False if the daemon is stopping.
+    fn nap(&self, duration: Duration) -> bool {
+        let end = Instant::now() + duration;
+        loop {
+            if self.stopping.load(Ordering::Acquire) {
+                return false;
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            thread::sleep(left.min(Duration::from_millis(25)));
+        }
+    }
+
     /// Stop streaming. The keyboard keeps showing the last frame.
     pub fn shutdown(&self) {
+        self.request_stop();
         if let Some(runner) = lock(&self.ops).runner.take() {
             runner.stop();
         }
@@ -265,7 +298,6 @@ impl Daemon {
                 overrides,
             } => {
                 let mut ops = lock(&self.ops);
-                ops.generation += 1;
                 let applied = parse(&settings, &overrides).and_then(|(settings, overrides)| {
                     self.apply(&mut ops, &settings, &overrides, None)
                 });
@@ -275,27 +307,34 @@ impl Daemon {
                 }
             }
             Request::Profiles => {
-                let ops = lock(&self.ops);
+                let library = lock(&self.library);
                 Response::Profiles {
-                    profiles: ops.profiles.to_wire(),
-                    active: ops.profiles.active.clone(),
+                    profiles: library.profiles.to_wire(),
+                    active: library.profiles.active.clone(),
                 }
             }
             Request::ApplyProfile { profile } => {
                 let mut ops = lock(&self.ops);
-                ops.generation += 1;
                 self.apply_profile(&mut ops, &profile)
                     .map_or_else(Response::from, |effect| Response::Applied { effect })
             }
             Request::SaveProfile { profile } => {
-                let mut ops = lock(&self.ops);
-                change_profiles(&mut ops, |collection| {
+                let mut library = lock(&self.library);
+                change_profiles(&mut library, |collection| {
                     collection.upsert(parse_profile(&profile)?)
                 })
             }
             Request::DeleteProfile { profile } => {
-                let mut ops = lock(&self.ops);
-                change_profiles(&mut ops, |collection| collection.remove(&profile))
+                let mut library = lock(&self.library);
+                let response =
+                    change_profiles(&mut library, |collection| collection.remove(&profile));
+                if response == Response::Done {
+                    let mut shared = lock(&self.shared);
+                    if shared.active_profile.as_deref() == Some(profile.as_str()) {
+                        shared.active_profile = None;
+                    }
+                }
+                response
             }
         }
     }
@@ -327,7 +366,8 @@ impl Daemon {
     }
 
     fn apply_profile(&self, ops: &mut Ops, key: &str) -> Result<String, Failure> {
-        let profile = ops.profiles.find(key).cloned().ok_or_else(|| {
+        let found = lock(&self.library).profiles.find(key).cloned();
+        let profile = found.ok_or_else(|| {
             error(
                 ErrorCode::NotFound,
                 format!("There is no profile called \u{201c}{key}\u{201d}."),
@@ -339,8 +379,9 @@ impl Daemon {
             &profile.overrides,
             Some(&profile.id),
         )?;
-        ops.profiles.active = Some(profile.id.clone());
-        if let Err(e) = ops.persistence.save(&ops.profiles) {
+        let mut library = lock(&self.library);
+        library.profiles.active = Some(profile.id.clone());
+        if let Err(e) = library.persistence.save(&library.profiles) {
             // The keyboard already changed; losing the "active" marker is not worth failing for.
             eprintln!("sidewinderd: could not remember the active profile: {e}");
         }
@@ -375,6 +416,10 @@ impl Daemon {
         } else {
             None
         };
+
+        // The request is valid and is about to change the lighting: anyone
+        // recovering must notice. A refused request changes nothing and must not.
+        ops.generation += 1;
 
         // The new command must not race a running stream.
         if let Some(runner) = ops.runner.take() {
@@ -452,7 +497,10 @@ impl Daemon {
                         false,
                     ));
                 }
-                Err(_) => thread::sleep(recovery.ready_poll),
+                Err(_) if !self.nap(recovery.ready_poll) => {
+                    return Err(("the daemon is shutting down".to_owned(), true));
+                }
+                Err(_) => {}
             }
         }
     }
@@ -465,14 +513,24 @@ impl Daemon {
     /// Only a streamed picture needs this: a firmware effect lives in the
     /// keyboard, and every firmware command detects the keyboard afresh.
     pub fn recover(&self, reason: &str) {
+        self.recover_with(reason, false);
+    }
+
+    /// [`recover`](Self::recover); with `only_if_failed` it does nothing unless a
+    /// stream is marked as failed once the recovery has the lighting to itself,
+    /// so a client that fixed things in between is not undone.
+    fn recover_with(&self, reason: &str, only_if_failed: bool) {
         if self.recovering.swap(true, Ordering::AcqRel) {
             return;
         }
         let _done = Clear(&self.recovering);
         eprintln!("sidewinderd: recovering ({reason})");
         let recovery = self.options.recovery;
-        let (generation, resume) = {
+        let (mut generation, resume) = {
             let mut ops = lock(&self.ops);
+            if only_if_failed && !lock(&self.shared).stream_failed {
+                return;
+            }
             if let Some(runner) = ops.runner.take() {
                 runner.stop();
             }
@@ -487,7 +545,9 @@ impl Daemon {
         }
 
         for attempt in 1..=recovery.attempts {
-            thread::sleep(recovery.retry);
+            if !self.nap(recovery.retry) {
+                return;
+            }
             let mut ops = lock(&self.ops);
             if ops.generation != generation {
                 return;
@@ -498,6 +558,8 @@ impl Daemon {
                 &resume.overrides,
                 resume.profile.as_deref(),
             );
+            // Our own apply moves the counter; only someone else's change must stop us.
+            generation = ops.generation;
             match tried {
                 Ok(_) => {
                     eprintln!("sidewinderd: resumed {}", resume.settings.effect.as_str());
@@ -524,7 +586,9 @@ impl Daemon {
                 if ops.generation != generation {
                     return;
                 }
-                match self.apply(&mut ops, &fallback, &Overrides::default(), None) {
+                let tried = self.apply(&mut ops, &fallback, &Overrides::default(), None);
+                generation = ops.generation;
+                match tried {
                     Ok(_) => return,
                     Err(failure) => eprintln!(
                         "sidewinderd: fallback attempt {attempt}/{} failed: {}",
@@ -532,7 +596,9 @@ impl Daemon {
                     ),
                 }
             }
-            thread::sleep(recovery.fallback_retry);
+            if !self.nap(recovery.fallback_retry) {
+                return;
+            }
         }
         eprintln!("sidewinderd: the fallback failed too; the keyboard's state is unknown");
     }
@@ -543,7 +609,7 @@ impl Daemon {
     /// it). Returns quickly unless it has to recover.
     pub fn tick(&self) {
         if lock(&self.shared).stream_failed {
-            self.recover("streaming failed");
+            self.recover_with("streaming failed", true);
             return;
         }
         if self.server.is_none() || self.recovering.load(Ordering::Acquire) {
@@ -691,19 +757,19 @@ fn parse_profile(wire: &ProfileWire) -> Result<Profile, StoreError> {
 
 /// Apply a change to a copy of the profiles, store it, and only then keep it.
 fn change_profiles(
-    ops: &mut Ops,
+    library: &mut Library,
     change: impl FnOnce(&mut Collection) -> Result<(), StoreError>,
 ) -> Response {
-    let mut next = ops.profiles.clone();
-    let outcome = change(&mut next).and_then(|()| ops.persistence.save(&next));
+    let mut next = library.profiles.clone();
+    let outcome = change(&mut next).and_then(|()| library.persistence.save(&next));
     match outcome {
         Ok(()) => {
-            ops.profiles = next;
+            library.profiles = next;
             Response::Done
         }
         Err(e) => {
             let code = if matches!(e, StoreError::Io(_) | StoreError::Corrupt { .. })
-                || matches!(ops.persistence, Persistence::Locked(_))
+                || matches!(library.persistence, Persistence::Locked(_))
             {
                 ErrorCode::Storage
             } else {

@@ -13,7 +13,7 @@ pub const VERSION: u32 = 1;
 pub const MAX_LINE: usize = 256 * 1024;
 
 /// Where the daemon listens: `$XDG_RUNTIME_DIR/sidewinder.sock`, falling back to
-/// `/tmp/sidewinder-<uid>.sock` when there is no runtime directory.
+/// `/tmp/sidewinder-<uid>.sock` (the real user id) when there is no runtime directory.
 #[must_use]
 pub fn socket_path() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR")
@@ -23,7 +23,7 @@ pub fn socket_path() -> PathBuf {
         Some(dir) => dir.join("sidewinder.sock"),
         None => PathBuf::from(format!(
             "/tmp/sidewinder-{}.sock",
-            std::env::var("UID").unwrap_or_default()
+            rustix::process::getuid().as_raw()
         )),
     }
 }

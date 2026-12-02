@@ -12,7 +12,7 @@ use sidewinder_core::{DeviceDef, Rgb, Transport};
 use sidewinder_ipc::{OverridesWire, SettingsWire, StatusWire};
 
 use crate::model::{Document, Settings};
-use crate::screens::profiles::ProfilesState;
+use crate::screens::profiles::{Command, ProfilesState};
 use crate::screens::{device, lightbar, lighting, matrix, profiles};
 use crate::service::{Connection, Event, STATUS_EVERY, Service};
 use crate::theme::tokens::{size, space};
@@ -198,10 +198,11 @@ impl App {
         &mut self.draft.lighting
     }
 
-    /// Whether a request to the daemon is waiting for its answer.
+    /// Whether any request to the daemon (status, apply, profiles) is waiting
+    /// for its answer.
     #[must_use]
     pub fn busy(&self) -> bool {
-        self.in_flight.is_some() || self.status_pending
+        !self.service.idle()
     }
 
     /// What the app knows about the daemon.
@@ -257,6 +258,42 @@ impl App {
         self.apply_error = None;
     }
 
+    /// Send a saved profile to the keyboard, so the daemon marks it active.
+    /// The draft already holds the profile's document.
+    fn apply_profile(&mut self, id: String) {
+        if self.in_flight.is_some() {
+            return;
+        }
+        self.service.apply_profile(id);
+        self.in_flight = Some(self.draft.clone());
+        self.apply_error = None;
+    }
+
+    /// Ask for the daemon's status now, instead of at the next tick.
+    fn refresh_status(&mut self) {
+        self.service.status();
+        self.status_pending = true;
+    }
+
+    /// An apply went through: what was sent is now on the keyboard, and the
+    /// daemon's idea of the active profile may have changed.
+    fn applied_ok(&mut self, now: f64) {
+        if let Some(sent) = self.in_flight.take() {
+            self.applied = sent;
+            self.applied_at = Some(now);
+        }
+        self.apply_error = None;
+        self.refresh_status();
+    }
+
+    /// A request failed. If the daemon could not be reached at all, say so.
+    fn failed(&mut self, why: &str) {
+        if why.starts_with("Can't reach") {
+            self.connection = Connection::Offline(why.to_owned());
+            self.profiles.clear();
+        }
+    }
+
     /// Take in what the daemon answered and ask for its status now and then.
     fn poll_service(&mut self, ctx: &Context) {
         let now = ctx.input(|input| input.time);
@@ -265,25 +302,37 @@ impl App {
                 Event::Status(Ok(status)) => {
                     self.status_pending = false;
                     self.adopt(&status);
+                    self.profiles.set_active(status.active_profile.clone());
+                    if self.profiles.is_empty() {
+                        self.service.profiles();
+                    }
                     self.connection = Connection::Online(Box::new(status));
                 }
                 Event::Status(Err(why)) => {
                     self.status_pending = false;
                     self.connection = Connection::Offline(why);
+                    self.profiles.clear();
                 }
-                Event::Applied(Ok(_)) => {
-                    if let Some(sent) = self.in_flight.take() {
-                        self.applied = sent;
-                        self.applied_at = Some(now);
-                    }
-                    self.apply_error = None;
+                Event::Applied(Ok(_)) => self.applied_ok(now),
+                Event::ProfileApplied(Ok(_)) => {
+                    self.applied_ok(now);
+                    self.service.profiles();
                 }
-                Event::Applied(Err(why)) => {
+                Event::Applied(Err(why)) | Event::ProfileApplied(Err(why)) => {
                     self.in_flight = None;
-                    if why.starts_with("Can't reach") {
-                        self.connection = Connection::Offline(why.clone());
-                    }
+                    self.failed(&why);
                     self.apply_error = Some(why);
+                }
+                Event::Profiles(Ok((profiles, active))) => self.profiles.load(&profiles, active),
+                Event::Profiles(Err(why)) => {
+                    self.failed(&why);
+                    self.profiles.load_failed(why);
+                }
+                Event::ProfileSaved(result) | Event::ProfileDeleted(result) => {
+                    if let Err(why) = &result {
+                        self.failed(why);
+                    }
+                    self.profiles.changed(result, now);
                 }
             }
         }
@@ -564,6 +613,7 @@ impl eframe::App for App {
                         &mut self.draft,
                         &self.applied,
                         self.device,
+                        &self.connection,
                     ),
                     Screen::Device => device::show(ui, self.device, &self.connection),
                 };
@@ -572,6 +622,19 @@ impl eframe::App for App {
                     self.apply_lighting();
                 }
             });
+        for command in self.profiles.take_commands() {
+            match command {
+                Command::Save(profile) => {
+                    self.service.save_profile(profile);
+                    self.service.profiles();
+                }
+                Command::Delete(id) => {
+                    self.service.delete_profile(id);
+                    self.service.profiles();
+                }
+                Command::Use(id) => self.apply_profile(id),
+            }
+        }
     }
 }
 

@@ -15,11 +15,13 @@ use sidewinder_engine::EffectId;
 use sidewinder_ui::theme::{AccentChoice, ThemeInput};
 use sidewinder_ui::{App, Screen};
 
-fn open(size: Vec2, theme: ThemeInput) -> Harness<'static, App> {
-    let mut h = common::harness_with(size, theme, AccentChoice::Theme);
+/// A fresh daemon and a window on it; keep the daemon alive while drawing.
+fn open(size: Vec2, theme: ThemeInput) -> (common::TestDaemon, Harness<'static, App>) {
+    let daemon = common::TestDaemon::start();
+    let mut h = common::harness_online_themed(&daemon, size, theme, AccentChoice::Theme);
     h.state_mut().open(Screen::Profiles);
-    h.run();
-    h
+    common::settle(&mut h);
+    (daemon, h)
 }
 
 fn save_as(h: &mut Harness<'_, App>, name: &str) {
@@ -28,7 +30,7 @@ fn save_as(h: &mut Harness<'_, App>, name: &str) {
     h.get_by_label("New profile name").type_text(name);
     h.run();
     h.get_by_label("Save profile").click();
-    h.run();
+    common::settle(h);
 }
 
 fn pick(h: &mut Harness<'_, App>, name: &str) {
@@ -47,7 +49,7 @@ fn render_profiles_for_review() {
     let themes = [("dark", common::azure_glow()), ("light", common::latte())];
     for (tone, theme) in themes {
         for (w, h_) in [(1280.0, 720.0), (1280.0, 1024.0)] {
-            let mut h = open(Vec2::new(w, h_), theme);
+            let (_daemon, mut h) = open(Vec2::new(w, h_), theme);
             shoot(&mut h, &format!("{tone}-{w}x{h_}"));
         }
     }
@@ -56,34 +58,34 @@ fn render_profiles_for_review() {
     let size = Vec2::new(1280.0, 720.0);
 
     // A second profile chosen, and the keyboard focus on its row.
-    let mut h = open(size, theme);
+    let (_daemon, mut h) = open(size, theme);
     pick(&mut h, "Focus Wave");
     shoot(&mut h, "dark-selected-wave");
 
     // The active profile carries its tag.
-    let mut h = open(size, theme);
+    let (_daemon, mut h) = open(size, theme);
     pick(&mut h, "Allie Daily");
     h.run();
     h.get_by_role_and_label(Role::Button, "Use profile").click();
-    h.run();
+    common::settle(&mut h);
     shoot(&mut h, "dark-active");
 
     // Eight profiles: the list scrolls inside its card.
-    let mut h = open(size, theme);
+    let (_daemon, mut h) = open(size, theme);
     for name in ["Gaming", "Movie night", "Work", "Party"] {
         save_as(&mut h, name);
     }
     shoot(&mut h, "dark-eight");
-    let mut h = open(size, common::latte());
+    let (_daemon, mut h) = open(size, common::latte());
     for name in ["Gaming", "Movie night", "Work", "Party"] {
         save_as(&mut h, name);
     }
     shoot(&mut h, "light-eight");
 
     // Save with an empty name, and with a taken one.
-    let mut h = open(size, theme);
+    let (_daemon, mut h) = open(size, theme);
     h.get_by_label("Save profile").click();
-    h.run();
+    common::settle(&mut h);
     shoot(&mut h, "dark-empty-name");
     h.get_by_label("New profile name").focus();
     h.run();
@@ -92,7 +94,7 @@ fn render_profiles_for_review() {
     shoot(&mut h, "dark-duplicate-name");
 
     // Renaming, with an error.
-    let mut h = open(size, theme);
+    let (_daemon, mut h) = open(size, theme);
     h.get_by_role_and_label(Role::Button, "Rename").click();
     h.run();
     shoot(&mut h, "dark-rename");
@@ -105,7 +107,7 @@ fn render_profiles_for_review() {
 
     // The delete dialog, in both themes.
     for (tone, theme) in themes {
-        let mut h = open(size, theme);
+        let (_daemon, mut h) = open(size, theme);
         pick(&mut h, "Night Desk");
         h.run();
         h.get_by_role_and_label(Role::Button, "Delete").click();
@@ -114,17 +116,17 @@ fn render_profiles_for_review() {
     }
 
     // Update from the draft, with the undo in the title row.
-    let mut h = open(size, theme);
+    let (_daemon, mut h) = open(size, theme);
     h.state_mut().draft_mut().effect = EffectId::WAVE;
     h.state_mut().draft_mut().brightness = 90;
     h.run();
     h.get_by_label("Update from current settings").click();
-    h.run();
+    common::settle(&mut h);
     shoot(&mut h, "dark-updated");
 
     // Narrow, as a tiling window manager may hand out.
-    let mut h = open(Vec2::new(629.0, 691.0), theme);
+    let (_daemon, mut h) = open(Vec2::new(629.0, 691.0), theme);
     shoot(&mut h, "dark-tiled");
-    let mut h = open(Vec2::new(960.0, 640.0), common::latte());
+    let (_daemon, mut h) = open(Vec2::new(960.0, 640.0), common::latte());
     shoot(&mut h, "light-960x640");
 }

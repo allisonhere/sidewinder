@@ -308,7 +308,22 @@ fn a_failure_on_the_keyboard_is_shown_and_applying_can_be_retried() {
     let daemon = common::TestDaemon::start();
     let mut h = common::harness_online(&daemon);
     h.get_by_role_and_label(Role::RadioButton, "Wave").click();
-    h.run();
+    // The status poll also looks at the keyboard and would use the failure up.
+    // Queue it right after a poll, so the next one is seconds away.
+    let polls = || {
+        daemon
+            .backend
+            .recorded()
+            .iter()
+            .filter(|c| matches!(c, Call::Detect))
+            .count()
+    };
+    let seen = polls();
+    while polls() == seen {
+        h.run();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    common::settle(&mut h);
 
     daemon
         .backend

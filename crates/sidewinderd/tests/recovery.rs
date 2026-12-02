@@ -313,3 +313,101 @@ fn status_reads_the_usb_list_and_never_asks_the_backend() {
     assert!(connected(&daemon));
     assert!(rec.recorded().is_empty(), "looking must not touch OpenRGB");
 }
+
+#[test]
+fn a_refused_request_does_not_cancel_a_recovery() {
+    let (daemon, rec, _server) = setup(Recovery {
+        retry: Duration::from_millis(300),
+        ..quick()
+    });
+    let daemon = Arc::new(daemon);
+    apply(&daemon, "direct");
+    let recovering = {
+        let daemon = Arc::clone(&daemon);
+        std::thread::spawn(move || daemon.recover("test"))
+    };
+    std::thread::sleep(Duration::from_millis(60));
+    // Too dim: refused, changes nothing.
+    let refused = daemon.handle(Request::Apply {
+        settings: settings("static", 20),
+        overrides: OverridesWire::default(),
+    });
+    assert!(matches!(refused, Response::Error { .. }));
+    recovering.join().unwrap();
+
+    let frames = lighting(&rec)
+        .iter()
+        .filter(|c| matches!(c, Call::SendFrame(_)))
+        .count();
+    assert_eq!(frames, 2, "the picture was put back after the refusal");
+}
+
+#[test]
+fn a_recovery_gives_up_when_the_daemon_stops_instead_of_holding_it_up() {
+    let (daemon, _rec, _server) = setup(Recovery {
+        attempts: 20,
+        retry: Duration::from_secs(30),
+        ..quick()
+    });
+    let daemon = Arc::new(daemon);
+    apply(&daemon, "direct");
+    let recovering = {
+        let daemon = Arc::clone(&daemon);
+        std::thread::spawn(move || daemon.recover("test"))
+    };
+    std::thread::sleep(Duration::from_millis(60));
+    let asked = Instant::now();
+    daemon.request_stop();
+    recovering.join().unwrap();
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        asked.elapsed()
+    );
+}
+
+#[test]
+fn listing_profiles_does_not_wait_for_a_recovery_that_is_looking_for_the_keyboard() {
+    let (daemon, rec, _server) = setup(Recovery {
+        ready_timeout: Duration::from_millis(800),
+        ..quick()
+    });
+    let daemon = Arc::new(daemon);
+    apply(&daemon, "direct");
+    rec.set_connected(false);
+    let recovering = {
+        let daemon = Arc::clone(&daemon);
+        std::thread::spawn(move || daemon.recover("test"))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let asked = Instant::now();
+    let answer = daemon.handle(Request::Profiles);
+    assert!(matches!(answer, Response::Profiles { .. }));
+    assert!(
+        asked.elapsed() < Duration::from_millis(300),
+        "{:?}",
+        asked.elapsed()
+    );
+    daemon.request_stop();
+    recovering.join().unwrap();
+}
+
+#[test]
+fn deleting_the_active_profile_clears_it_from_the_status() {
+    let (daemon, _rec, _server) = setup(quick());
+    daemon.handle(Request::ApplyProfile {
+        profile: "daily".to_owned(),
+    });
+    let active = |daemon: &Daemon| match daemon.handle(Request::Status) {
+        Response::Status(s) => s.active_profile,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(active(&daemon).as_deref(), Some("daily"));
+    assert_eq!(
+        daemon.handle(Request::DeleteProfile {
+            profile: "daily".to_owned()
+        }),
+        Response::Done
+    );
+    assert_eq!(active(&daemon), None);
+}

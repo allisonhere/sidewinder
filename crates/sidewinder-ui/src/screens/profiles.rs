@@ -2,24 +2,29 @@
 //! The Profiles screen: save, load and manage lighting profiles.
 //!
 //! A profile is a name and a whole [`Document`]. The list is on the left, the
-//! chosen profile on the right with a live preview of its keyboard. Profiles
-//! live in memory only; nothing is written to disk or sent to the keyboard.
+//! chosen profile on the right with a live preview of its keyboard. The
+//! profiles belong to `sidewinderd`: this screen shows the daemon's list and
+//! collects what the user asks for as [`Command`]s for the app to send.
+
+use std::collections::VecDeque;
 
 use egui::{
     Align, Button, Color32, Context, EventFilter, Id, Key, Layout, Pos2, Rect, RichText, Sense,
     Shape, Stroke, TextEdit, TextStyle, Ui, Vec2,
 };
 use sidewinder_core::{DeviceDef, Rgb};
+use sidewinder_ipc::{OverridesWire, ProfileWire, SettingsWire};
 
 use super::Outcome;
-use crate::model::{Document, Settings};
+use crate::model::Document;
 use crate::preview::{card_stops, layout};
+use crate::service::Connection;
 use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette, semibold};
 use crate::widgets::{
     LIST_ROW_HEIGHT, card, document_preview, list_row, primary_button, section_label, status_tag,
 };
-use sidewinder_engine::{EffectId, ParamKind, Params, Value};
+use sidewinder_engine::{ParamKind, Value};
 
 const CONTENT_MAX_WIDTH: f32 = 1240.0;
 /// From this content width the list and the detail pane sit side by side.
@@ -48,10 +53,13 @@ const EMPTY_NAME: &str = "Give the profile a name.";
 const DUPLICATE_NAME: &str = "A profile with that name already exists.";
 const LONG_NAME: &str = "Use 40 characters or fewer.";
 
-/// A saved set of lighting settings.
+/// A saved set of lighting settings, as the daemon stores it.
 #[derive(Debug, Clone)]
 struct Profile {
+    /// Identity inside the window: selection, focus and widget ids.
     id: u64,
+    /// The daemon's id for it.
+    remote: String,
     name: String,
     doc: Document,
 }
@@ -69,14 +77,50 @@ struct Rename {
 #[derive(Debug)]
 struct Notice {
     text: String,
-    undo: Option<(u64, Document)>,
+    /// The profile (by the daemon's id) and the document it had before.
+    undo: Option<(String, Document)>,
     at: f64,
 }
 
-/// What the Profiles screen remembers between frames.
+/// What the app must send to the daemon for the user.
 #[derive(Debug)]
+pub enum Command {
+    /// Store a profile, replacing the one with the same id.
+    Save(ProfileWire),
+    /// Delete the profile with this id.
+    Delete(String),
+    /// Send the profile with this id to the keyboard. The draft already holds
+    /// its document.
+    Use(String),
+}
+
+/// What to tell the user once the daemon accepts a change.
+#[derive(Debug)]
+struct Expect {
+    text: String,
+    undo: Option<(String, Document)>,
+}
+
+/// The selection to restore once the list is read again.
+#[derive(Debug)]
+struct Reselect {
+    /// The daemon's id of the profile to select.
+    target: String,
+    /// Only when this profile is no longer in the list.
+    gone: Option<String>,
+    /// Give the row keyboard focus too.
+    focus: bool,
+}
+
+/// What the Profiles screen remembers between frames. The profiles themselves
+/// belong to the daemon; this is the last list it sent.
+#[derive(Debug, Default)]
 pub struct ProfilesState {
     profiles: Vec<Profile>,
+    /// The daemon's id of the profile on the keyboard.
+    active: Option<String>,
+    /// Why the list could not be read, while there is none.
+    load_error: Option<String>,
     next_id: u64,
     selected: u64,
     new_name: String,
@@ -89,9 +133,11 @@ pub struct ProfilesState {
     focus_row: Option<u64>,
     /// Scroll this row into view once.
     scroll_to: Option<u64>,
-    /// The profile last loaded, saved or updated. When several profiles are
-    /// identical, this is the one marked Active.
-    last_used: Option<u64>,
+    /// Requests for the app to send.
+    commands: Vec<Command>,
+    /// One entry per change sent and not yet answered, oldest first.
+    expected: VecDeque<Option<Expect>>,
+    reselect: Option<Reselect>,
 }
 
 /// The delete dialog while it is open.
@@ -103,79 +149,155 @@ struct Delete {
     fresh: bool,
 }
 
-impl Default for ProfilesState {
-    /// The four profiles the old app shipped with.
-    fn default() -> Self {
-        let seed = |effect: EffectId, brightness: u8, change: &dyn Fn(&mut Params)| {
-            let mut lighting = Settings {
-                effect,
-                brightness,
-                ..Settings::default()
-            };
-            change(&mut lighting.params);
-            Document {
-                lighting,
-                ..Document::default()
-            }
-        };
-        let colour = |hex: &str| Value::Colour(hex.parse::<Rgb>().expect("seed colours are valid"));
-        let docs = [
-            (
-                "Allie Daily",
-                seed(EffectId::STATIC, 72, &|p| {
-                    p.set("colour", colour("#00d5ff"))
-                }),
-            ),
-            (
-                "Night Desk",
-                seed(EffectId::BREATHING, 35, &|p| {
-                    p.set("colour", colour("#a78bfa"));
-                    p.set("colour2", colour("#ff375f"));
-                }),
-            ),
-            (
-                "Focus Wave",
-                seed(EffectId::WAVE, 55, &|p| p.set("speed", Value::Int(56))),
-            ),
-            ("Allie's Rainbow", seed(EffectId::SPECTRUM, 100, &|_| {})),
-        ];
-        let profiles: Vec<Profile> = docs
-            .into_iter()
-            .zip(1..)
-            .map(|((name, doc), id)| Profile {
-                id,
-                name: name.to_owned(),
-                doc: sanitised(&doc),
-            })
-            .collect();
-        Self {
-            selected: profiles[0].id,
-            next_id: profiles.len() as u64 + 1,
-            profiles,
-            new_name: String::new(),
-            attempted: false,
-            rename: None,
-            delete: None,
-            notice: None,
-            focus_row: None,
-            scroll_to: None,
-            last_used: None,
-        }
+/// The settings and overrides a profile stores for `doc`. A profile can never
+/// be too dark to see or hold a black colour: the engine's safety rules are
+/// applied to anything stored.
+fn safe_parts(doc: &Document) -> (SettingsWire, OverridesWire) {
+    let mut lighting = doc.lighting.clone();
+    let mut overrides = doc.overrides();
+    sidewinder_engine::sanitize(&mut lighting, &mut overrides);
+    (
+        SettingsWire::from_settings(&lighting),
+        OverridesWire::from_overrides(&overrides),
+    )
+}
+
+/// The wire form of a profile holding `doc`.
+fn wire(id: &str, name: &str, doc: &Document) -> ProfileWire {
+    let (settings, overrides) = safe_parts(doc);
+    ProfileWire {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        settings,
+        overrides,
     }
 }
 
-/// A profile can never be too dark to see or hold a black colour: the engine's
-/// safety rules are applied to anything stored.
-fn sanitised(doc: &Document) -> Document {
-    let mut doc = doc.clone();
-    let mut overrides = doc.overrides();
-    sidewinder_engine::sanitize(&mut doc.lighting, &mut overrides);
-    doc.matrix.painted = overrides.keys;
-    doc.lightbar.custom = overrides.underglow;
-    doc
+/// The document a profile holds, or `None` if this app does not understand it.
+fn document(wire: &ProfileWire) -> Option<Document> {
+    let lighting = wire.settings.into_settings().ok()?;
+    let overrides = wire.overrides.into_overrides().ok()?;
+    Some(Document::from_parts(lighting, overrides))
+}
+
+/// A profile id made from a name: lower-case letters and digits, with runs of
+/// anything else as one `-`.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "profile".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 impl ProfilesState {
+    /// Whether there is no list to show: the daemon was not asked yet, did not
+    /// answer, or has no profile this app understands.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.profiles.is_empty()
+    }
+
+    /// Forget the list: the daemon cannot be reached.
+    pub fn clear(&mut self) {
+        self.profiles.clear();
+        self.active = None;
+        self.rename = None;
+        self.delete = None;
+    }
+
+    /// Mark the profile on the keyboard, as the daemon reports it.
+    pub fn set_active(&mut self, active: Option<String>) {
+        self.active = active;
+    }
+
+    /// Take in the daemon's list. Rows keep their identity (and so the
+    /// selection) by the daemon's id.
+    pub fn load(&mut self, wires: &[ProfileWire], active: Option<String>) {
+        let old = std::mem::take(&mut self.profiles);
+        for wire in wires {
+            let Some(doc) = document(wire) else { continue };
+            let id = old.iter().find(|p| p.remote == wire.id).map_or_else(
+                || {
+                    self.next_id += 1;
+                    self.next_id
+                },
+                |p| p.id,
+            );
+            self.profiles.push(Profile {
+                id,
+                remote: wire.id.clone(),
+                name: wire.name.clone(),
+                doc,
+            });
+        }
+        self.active = active;
+        self.load_error = None;
+        if self.index_of(self.selected).is_none()
+            && let Some(first) = self.profiles.first()
+        {
+            self.selected = first.id;
+        }
+        if self
+            .rename
+            .as_ref()
+            .is_some_and(|r| self.index_of(r.id).is_none())
+        {
+            self.rename = None;
+        }
+        if let Some(reselect) = self.reselect.take() {
+            let gone = reselect
+                .gone
+                .as_ref()
+                .is_none_or(|g| !self.profiles.iter().any(|p| p.remote == *g));
+            let target = self.profiles.iter().find(|p| p.remote == reselect.target);
+            if let (true, Some(target)) = (gone, target) {
+                let id = target.id;
+                self.select(id);
+                self.scroll_to = Some(id);
+                self.focus_row = reselect.focus.then_some(id);
+            }
+        }
+    }
+
+    /// The list could not be read.
+    pub fn load_failed(&mut self, why: String) {
+        self.reselect = None;
+        self.load_error = Some(why);
+    }
+
+    /// The daemon answered the oldest change not yet answered.
+    pub fn changed(&mut self, result: Result<(), String>, now: f64) {
+        let expect = self.expected.pop_front().flatten();
+        match result {
+            Ok(()) => {
+                if let Some(expect) = expect {
+                    self.notify(expect.text, expect.undo, now);
+                }
+            }
+            Err(why) => self.notify(why, None, now),
+        }
+    }
+
+    /// Requests the user made since the last call.
+    pub fn take_commands(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.commands)
+    }
+
+    fn send_save(&mut self, profile: ProfileWire, expect: Option<Expect>) {
+        self.commands.push(Command::Save(profile));
+        self.expected.push_back(expect);
+    }
+
     fn index_of(&self, id: u64) -> Option<usize> {
         self.profiles.iter().position(|p| p.id == id)
     }
@@ -205,16 +327,19 @@ impl ProfilesState {
         Ok(name.to_owned())
     }
 
-    /// The profile the keyboard is showing, if any: one whose document equals
-    /// `applied`, preferring the one used last.
-    fn active(&self, applied: &Document) -> Option<u64> {
-        let same = |p: &&Profile| p.doc == *applied;
-        self.profiles
-            .iter()
-            .filter(same)
-            .find(|p| Some(p.id) == self.last_used)
-            .or_else(|| self.profiles.iter().find(same))
-            .map(|p| p.id)
+    /// An id for a new profile called `name`, unused in the list.
+    fn new_remote_id(&self, name: &str) -> String {
+        let base = slug(name);
+        (1..)
+            .map(|n| {
+                if n == 1 {
+                    base.clone()
+                } else {
+                    format!("{base}-{n}")
+                }
+            })
+            .find(|id| !self.profiles.iter().any(|p| p.remote == *id))
+            .expect("an unused id exists")
     }
 
     fn select(&mut self, id: u64) {
@@ -222,21 +347,6 @@ impl ProfilesState {
             self.selected = id;
             self.rename = None;
         }
-    }
-
-    /// Append a profile and select it.
-    fn add(&mut self, name: String, doc: &Document) {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.profiles.push(Profile {
-            id,
-            name,
-            doc: sanitised(doc),
-        });
-        self.select(id);
-        self.last_used = Some(id);
-        self.scroll_to = Some(id);
-        self.focus_row = None;
     }
 
     /// "Night Desk" -> "Night Desk copy" -> "Night Desk copy 2", within the
@@ -257,7 +367,7 @@ impl ProfilesState {
             .expect("an unused name exists")
     }
 
-    fn notify(&mut self, text: String, undo: Option<(u64, Document)>, now: f64) {
+    fn notify(&mut self, text: String, undo: Option<(String, Document)>, now: f64) {
         self.notice = Some(Notice {
             text,
             undo,
@@ -297,21 +407,23 @@ struct Page {
 }
 
 /// Draw the screen. `doc` is the draft being edited; `applied` is what the
-/// keyboard currently shows. The page fits without scrolling at common desktop
-/// sizes; the list scrolls inside its own card when it has more profiles than
-/// fit, and only a whole-page overflow is reported in the outcome.
+/// keyboard currently shows. What the user asks of the daemon is collected in
+/// the state ([`ProfilesState::take_commands`]). The page fits without
+/// scrolling at common desktop sizes; the list scrolls inside its own card
+/// when it has more profiles than fit, and only a whole-page overflow is
+/// reported in the outcome.
 pub fn show(
     ui: &mut Ui,
     state: &mut ProfilesState,
     doc: &mut Document,
     applied: &Document,
     device: &DeviceDef,
+    connection: &Connection,
 ) -> Outcome {
     state.tick(ui.ctx());
     let engine_layout = layout(ui.ctx(), device);
     ui.data_mut(|data| data.insert_temp(layout_id(), engine_layout));
     let height = ui.available_height();
-    let mut apply = false;
     let output = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -329,7 +441,7 @@ pub fn show(
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.set_width(width);
-                        apply = content(ui, state, doc, applied, device, &page);
+                        content(ui, state, doc, applied, device, connection, &page);
                     },
                 );
             });
@@ -337,7 +449,7 @@ pub fn show(
     delete_dialog(ui.ctx(), state);
     Outcome {
         overflows: output.content_size.y > output.inner_rect.height() + 0.5,
-        apply,
+        apply: false,
     }
 }
 
@@ -356,11 +468,16 @@ fn content(
     doc: &mut Document,
     applied: &Document,
     device: &DeviceDef,
+    connection: &Connection,
     page: &Page,
-) -> bool {
+) {
     ui.add_space(space::LG);
     title_row(ui, state);
     ui.add_space(space::LG);
+    if state.is_empty() {
+        empty_state(ui, state, connection);
+        return;
+    }
 
     let roomy = page.height >= ROOMY_FROM;
     let gap = if roomy { space::XL } else { space::LG };
@@ -373,7 +490,7 @@ fn content(
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             column(ui, left, |ui| {
-                left_column(ui, state, doc, applied, Some(remaining), gap);
+                left_column(ui, state, doc, Some(remaining), gap);
             });
             column(ui, right, |ui| {
                 detail(ui, state, doc, applied, device, unit)
@@ -381,50 +498,91 @@ fn content(
         })
         .inner
     } else {
-        left_column(ui, state, doc, applied, None, gap);
+        left_column(ui, state, doc, None, gap);
         ui.add_space(gap);
         detail(ui, state, doc, applied, device, unit)
     };
     if available < WIDE_FROM {
         ui.add_space(super::PAGE_BOTTOM);
     }
-    match act {
-        Some(act) => perform(ui.ctx(), state, doc, act),
-        None => false,
+    if let Some(act) = act {
+        perform(ui.ctx(), state, doc, act);
     }
 }
 
-/// Apply what the user asked for. Returns true when the document should be
-/// sent to the keyboard now.
-fn perform(ctx: &Context, state: &mut ProfilesState, doc: &mut Document, act: Act) -> bool {
-    let now = ctx.input(|input| input.time);
+/// What the page says instead of the list: why there is none, and what to do.
+fn empty_state(ui: &mut Ui, state: &ProfilesState, connection: &Connection) {
+    let (title, lines): (&str, Vec<String>) = match connection {
+        Connection::Offline(why) => (
+            "The keyboard service is not running",
+            vec![
+                "Profiles are kept by sidewinderd, so they cannot be shown or changed until it runs."
+                    .to_owned(),
+                "Start it with: systemctl --user start sidewinderd".to_owned(),
+                format!("({why})"),
+            ],
+        ),
+        Connection::Online(_) if state.load_error.is_some() => (
+            "The profiles could not be loaded",
+            state.load_error.iter().cloned().collect(),
+        ),
+        Connection::Connecting | Connection::Online(_) => (
+            "Loading profiles\u{2026}",
+            vec!["Asking the keyboard service for your saved profiles.".to_owned()],
+        ),
+    };
+    card(ui, |ui| {
+        section_label(ui, title);
+        ui.add_space(space::XS);
+        for line in lines {
+            caption(ui, &line);
+        }
+    });
+}
+
+/// Turn what the user asked for into requests for the daemon and local state.
+fn perform(ctx: &Context, state: &mut ProfilesState, doc: &mut Document, act: Act) {
     ctx.request_repaint();
     match act {
         Act::Use(id) => {
             if let Some(index) = state.index_of(id) {
                 *doc = state.profiles[index].doc.clone();
-                state.last_used = Some(id);
-                return true;
+                state
+                    .commands
+                    .push(Command::Use(state.profiles[index].remote.clone()));
             }
         }
         Act::Update(id) => {
             if let Some(index) = state.index_of(id) {
-                let name = state.profiles[index].name.clone();
-                let before = std::mem::replace(&mut state.profiles[index].doc, sanitised(doc));
-                state.last_used = Some(id);
-                state.notify(
-                    format!("Updated “{name}” from your current settings."),
-                    Some((id, before)),
-                    now,
+                let profile = &state.profiles[index];
+                let (remote, name) = (profile.remote.clone(), profile.name.clone());
+                let before = profile.doc.clone();
+                state.send_save(
+                    wire(&remote, &name, doc),
+                    Some(Expect {
+                        text: format!("Updated “{name}” from your current settings."),
+                        undo: Some((remote, before)),
+                    }),
                 );
             }
         }
         Act::Duplicate(id) => {
             if let Some(index) = state.index_of(id) {
                 let name = state.copy_name(&state.profiles[index].name);
+                let remote = state.new_remote_id(&name);
                 let source = state.profiles[index].doc.clone();
-                state.notify(format!("Duplicated as “{name}”."), None, now);
-                state.add(name, &source);
+                state.send_save(
+                    wire(&remote, &name, &source),
+                    Some(Expect {
+                        text: format!("Duplicated as “{name}”."),
+                        undo: None,
+                    }),
+                );
+                state.reselect = Some(Reselect {
+                    target: remote,
+                    gone: None,
+                    focus: false,
+                });
             }
         }
         Act::BeginRename(id) => {
@@ -441,7 +599,9 @@ fn perform(ctx: &Context, state: &mut ProfilesState, doc: &mut Document, act: Ac
                 match state.check_name(&rename.text, Some(rename.id)) {
                     Ok(name) => {
                         if let Some(index) = state.index_of(rename.id) {
-                            state.profiles[index].name = name;
+                            let profile = &state.profiles[index];
+                            let renamed = wire(&profile.remote, &name, &profile.doc);
+                            state.send_save(renamed, None);
                         }
                         state.focus_row = Some(rename.id);
                     }
@@ -462,7 +622,6 @@ fn perform(ctx: &Context, state: &mut ProfilesState, doc: &mut Document, act: Ac
             });
         }
     }
-    false
 }
 
 /// The measured width of a default button with this label.
@@ -573,20 +732,25 @@ fn title_row(ui: &mut Ui, state: &mut ProfilesState) {
                                 .color(color(p.text)),
                         )
                         .truncate(),
-                    );
+                    )
+                    .on_hover_text(&notice.text);
                 }
             },
         );
     });
     if undo
         && let Some(notice) = state.notice.take()
-        && let Some((id, before)) = notice.undo
-        && let Some(index) = state.index_of(id)
+        && let Some((remote, before)) = notice.undo
+        && let Some(profile) = state.profiles.iter().find(|p| p.remote == remote)
     {
-        let now = ui.input(|input| input.time);
-        let name = state.profiles[index].name.clone();
-        state.profiles[index].doc = before;
-        state.notify(format!("Restored “{name}”."), None, now);
+        let name = profile.name.clone();
+        state.send_save(
+            wire(&remote, &name, &before),
+            Some(Expect {
+                text: format!("Restored “{name}”."),
+                undo: None,
+            }),
+        );
         ui.ctx().request_repaint();
     }
 }
@@ -595,19 +759,13 @@ fn left_column(
     ui: &mut Ui,
     state: &mut ProfilesState,
     doc: &Document,
-    applied: &Document,
     budget: Option<f32>,
     gap: f32,
 ) {
     let column_top = ui.cursor().top();
     new_profile(ui, state, doc);
     ui.add_space(gap);
-    list(
-        ui,
-        state,
-        applied,
-        budget.map(|remaining| (column_top, remaining)),
-    );
+    list(ui, state, budget.map(|remaining| (column_top, remaining)));
 }
 
 /// The form that saves the current settings as a new profile.
@@ -650,9 +808,19 @@ fn new_profile(ui: &mut Ui, state: &mut ProfilesState, doc: &Document) {
         if submit {
             match state.check_name(&state.new_name, None) {
                 Ok(name) => {
-                    let now = ui.input(|input| input.time);
-                    state.notify(format!("Saved “{name}”."), None, now);
-                    state.add(name, doc);
+                    let remote = state.new_remote_id(&name);
+                    state.send_save(
+                        wire(&remote, &name, doc),
+                        Some(Expect {
+                            text: format!("Saved “{name}”."),
+                            undo: None,
+                        }),
+                    );
+                    state.reselect = Some(Reselect {
+                        target: remote,
+                        gone: None,
+                        focus: false,
+                    });
                     state.new_name.clear();
                     state.attempted = false;
                     ui.ctx().request_repaint();
@@ -694,7 +862,7 @@ fn summary(doc: &Document) -> String {
     )
 }
 
-fn list(ui: &mut Ui, state: &mut ProfilesState, applied: &Document, budget: Option<(f32, f32)>) {
+fn list(ui: &mut Ui, state: &mut ProfilesState, budget: Option<(f32, f32)>) {
     card(ui, |ui| {
         let count = state.profiles.len();
         egui::Sides::new().shrink_left().truncate().show(
@@ -733,10 +901,9 @@ fn list(ui: &mut Ui, state: &mut ProfilesState, applied: &Document, budget: Opti
                 .show(ui, |ui| {
                     let mut ids = Vec::with_capacity(count);
                     let mut focused = None;
-                    let active_id = state.active(applied);
                     for (index, profile) in state.profiles.iter().enumerate() {
                         let selected = profile.id == state.selected;
-                        let active = active_id == Some(profile.id);
+                        let active = state.active.as_deref() == Some(profile.remote.as_str());
                         let response = list_row(
                             ui,
                             profile.id,
@@ -942,8 +1109,10 @@ fn detail(
     let p = palette(ui.ctx());
     let profile = &state.profiles[state.selected_index()];
     let only_one = state.profiles.len() == 1;
-    let active = state.active(applied) == Some(profile.id);
+    let active = state.active.as_deref() == Some(profile.remote.as_str());
     let mut act = None;
+    // Whether the current settings would store as exactly this profile.
+    let same = safe_parts(doc) == safe_parts(&profile.doc);
     let mut rename = state.rename.take();
     let rename_error = rename
         .as_ref()
@@ -967,7 +1136,6 @@ fn detail(
             {
                 act = Some(Act::Use(profile.id));
             }
-            let same = sanitised(doc) == profile.doc;
             let update = ui.add_enabled(!same, Button::new("Update from current settings"));
             if update
                 .on_hover_text(
@@ -979,7 +1147,7 @@ fn detail(
                 act = Some(Act::Update(profile.id));
             }
         });
-        if *doc != *applied && *doc != profile.doc {
+        if *doc != *applied && !same {
             ui.add_space(space::XS);
             ui.label(
                 RichText::new("Using a profile replaces the changes you have not applied yet.")
@@ -1165,15 +1333,25 @@ fn delete_dialog(ctx: &Context, state: &mut ProfilesState) {
     });
     let opener = dialog.opener;
     if confirmed {
-        let id = state.profiles.remove(index).id;
-        let next = state.profiles[index.min(state.profiles.len() - 1)].id;
+        let remote = state.profiles[index].remote.clone();
+        let next = state
+            .profiles
+            .get(index + 1)
+            .or_else(|| index.checked_sub(1).and_then(|i| state.profiles.get(i)))
+            .map(|p| p.remote.clone());
+        let id = state.profiles[index].id;
         state.delete = None;
         state.rename = state.rename.take().filter(|r| r.id != id);
-        state.select(next);
-        state.focus_row = Some(next);
-        state.scroll_to = Some(next);
-        let now = ctx.input(|input| input.time);
-        state.notify(format!("Deleted “{name}”."), None, now);
+        state.commands.push(Command::Delete(remote.clone()));
+        state.expected.push_back(Some(Expect {
+            text: format!("Deleted “{name}”."),
+            undo: None,
+        }));
+        state.reselect = next.map(|target| Reselect {
+            target,
+            gone: Some(remote),
+            focus: true,
+        });
         ctx.request_repaint();
     } else if cancelled || response.should_close() {
         state.delete = None;

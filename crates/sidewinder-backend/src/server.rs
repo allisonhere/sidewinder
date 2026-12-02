@@ -164,20 +164,24 @@ impl OpenRgbServer {
     /// Stop the server this supervisor started: SIGTERM, then SIGKILL after
     /// `terminate_grace`, and the child is reaped. Supervision ends and the
     /// supervisor is idle again; [`OpenRgbServer::ensure_running`] starts a
-    /// fresh one. A no-op when idle, and a logged no-op when the server is an
-    /// adopted external one, which is not ours to kill.
+    /// fresh one. A no-op when idle. An adopted external server is not ours to kill:
+    /// it is left running, but no longer watched.
     pub fn stop(&self) {
         let mut slot = lock(&self.monitor);
         if slot.is_none() {
             return;
         }
         if self.adopted.load(Ordering::SeqCst) {
-            eprintln!("sidewinderd: openrgb --server is an external server; not stopping it");
-            return;
+            eprintln!(
+                "sidewinderd: openrgb --server is an external server; leaving it running and no longer watching it"
+            );
         }
+        // Even an adopted server's monitor ends: it must not start our own
+        // server later, while a firmware effect is showing.
         if let Some(monitor) = slot.take() {
             monitor.finish();
         }
+        self.adopted.store(false, Ordering::SeqCst);
         self.up.store(false, Ordering::SeqCst);
     }
 

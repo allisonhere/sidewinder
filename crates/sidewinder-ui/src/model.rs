@@ -70,6 +70,21 @@ impl Document {
             .unwrap_or_else(|| self.base_colour())
     }
 
+    /// The document of a stored profile: its settings, painted keys and custom
+    /// underglow.
+    #[must_use]
+    pub fn from_parts(lighting: Settings, overrides: Overrides) -> Self {
+        Self {
+            lighting,
+            matrix: MatrixState {
+                painted: overrides.keys,
+            },
+            lightbar: LightbarState {
+                custom: overrides.underglow,
+            },
+        }
+    }
+
     /// The per-LED overrides for the engine.
     #[must_use]
     pub fn overrides(&self) -> Overrides {

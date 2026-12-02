@@ -154,8 +154,8 @@ ignored render test that writes review PNGs (`matrix_render`, `lightbar_render`,
 More decisions made without you:
 
 6. Matrix: unpainted keys use a base colour instead of "off".
-7. Profiles: "Use profile" applies immediately; the profile equal to the applied
-   settings is "Active" (none is, at first start).
+7. Profiles: "Use profile" applies immediately; the profile the service last
+   applied, with nothing applied since, is "Active".
 8. Lightbar: "Sync with keyboard" from the old app became "Use effect colour" for
    the selection plus "Sync all with keyboard" (clear every custom colour). Say if
    you meant something else.
@@ -208,10 +208,18 @@ on a worker thread, so a slow keyboard never freezes the window.
   (for example after `sidewinderctl apply ...`), the window starts from it,
   unless you have already changed something. Painted keys and underglow are not
   known to the service's status, so they start empty.
+- **Profiles.** The service owns the profiles, so the window, `sidewinderctl`
+  and the Omarchy quick-apply menu share one list. The window reads it when the
+  service first answers and again after every save, delete or "Use profile".
+  "Use profile" asks the service to apply that profile, and "Active" is the
+  service's own marker: any other apply clears it. A refused change (the
+  profile file is damaged, a name is taken) shows the service's sentence in the
+  Profiles title row and the list is read again to match. Without the service
+  the Profiles screen shows how to start it instead of a list.
 - **Polling.** The window asks for status every 3 seconds, which is also what
   wakes an otherwise idle window.
 
 ## Not built yet
 
-Profiles saved through the service (the Profiles screen still keeps its own list); live follow of an Omarchy theme switch while the window stays focused;
-persistence of profiles and appearance settings; icons.
+Live follow of an Omarchy theme switch while the window stays focused;
+persistence of appearance settings; icons.

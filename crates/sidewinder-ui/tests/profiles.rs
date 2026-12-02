@@ -9,6 +9,7 @@ use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use sidewinder_backend::Call;
 use sidewinder_core::Rgb;
 use sidewinder_engine::EffectId;
 use sidewinder_ui::model::MIN_BRIGHTNESS;
@@ -17,28 +18,22 @@ use sidewinder_ui::{App, Screen};
 
 const SEED: [&str; 4] = ["Allie Daily", "Night Desk", "Focus Wave", "Allie's Rainbow"];
 
-fn open_at(size: Vec2) -> Harness<'static, App> {
-    let mut h = common::harness_with(size, ThemeInput::FALLBACK_DARK, AccentChoice::Theme);
+/// The Profiles screen on a daemon, in a window of `size`, with the daemon's
+/// list loaded.
+fn open_at(daemon: &common::TestDaemon, size: Vec2) -> Harness<'static, App> {
+    let mut h = common::harness_online_sized(daemon, size);
     h.state_mut().open(Screen::Profiles);
-    h.run();
+    common::settle(&mut h);
     h
 }
 
-fn open_profiles() -> Harness<'static, App> {
-    open_at(Vec2::new(1280.0, 800.0))
+fn open_profiles(daemon: &common::TestDaemon) -> Harness<'static, App> {
+    open_at(daemon, Vec2::new(1280.0, 800.0))
 }
 
 fn click_button(h: &mut Harness<'_, App>, label: &str) {
     h.get_by_role_and_label(Role::Button, label).click();
     common::settle(h);
-}
-
-/// The Profiles screen with a daemon behind it, for tests that apply.
-fn open_online(daemon: &common::TestDaemon) -> Harness<'static, App> {
-    let mut h = common::harness_online(daemon);
-    h.state_mut().open(Screen::Profiles);
-    h.run();
-    h
 }
 
 fn pick(h: &mut Harness<'_, App>, name: &str) {
@@ -97,7 +92,8 @@ fn assert_fits(h: &mut Harness<'_, App>, what: &str) {
 
 #[test]
 fn the_seed_profiles_are_listed_with_their_effect_and_brightness() {
-    let h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let h = open_profiles(&daemon);
     assert_eq!(rows(&h), SEED);
     assert!(summary(&h, "Allie Daily").starts_with("Static, 72%"));
     assert!(summary(&h, "Focus Wave").starts_with("Wave, 55%"));
@@ -112,7 +108,8 @@ fn the_seed_profiles_are_listed_with_their_effect_and_brightness() {
 
 #[test]
 fn choosing_a_profile_shows_it_without_changing_the_draft() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     let before = h.state().draft().effect;
     pick(&mut h, "Night Desk");
     assert_eq!(selected(&h), "Night Desk");
@@ -124,7 +121,7 @@ fn choosing_a_profile_shows_it_without_changing_the_draft() {
 #[test]
 fn using_a_profile_loads_it_and_sends_it_to_the_keyboard() {
     let daemon = common::TestDaemon::start();
-    let mut h = open_online(&daemon);
+    let mut h = open_profiles(&daemon);
     pick(&mut h, "Focus Wave");
     click_button(&mut h, "Use profile");
 
@@ -136,10 +133,38 @@ fn using_a_profile_loads_it_and_sends_it_to_the_keyboard() {
     assert!(has_text(&h, "Applied to the keyboard"));
 }
 
+/// The id of the profile the daemon says is on the keyboard, as the window
+/// last heard it.
+fn status_active(h: &Harness<'_, App>) -> Option<String> {
+    match h.state().connection() {
+        sidewinder_ui::service::Connection::Online(status) => status.active_profile.clone(),
+        other => panic!("the daemon should be online: {other:?}"),
+    }
+}
+
+#[test]
+fn using_a_profile_asks_the_daemon_to_apply_that_profile() {
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
+    pick(&mut h, "Focus Wave");
+    click_button(&mut h, "Use profile");
+
+    let sent = daemon.backend.recorded();
+    assert!(
+        sent.iter().any(|call| matches!(
+            call,
+            Call::ApplyFirmware(s) if s.effect == EffectId::WAVE && s.brightness == 55
+        )),
+        "the profile's own command reached the keyboard: {sent:?}"
+    );
+    assert_eq!(common::daemon_profiles(&daemon).1.as_deref(), Some("focus"));
+    assert_eq!(status_active(&h).as_deref(), Some("focus"));
+}
+
 #[test]
 fn only_the_profile_on_the_keyboard_is_active() {
     let daemon = common::TestDaemon::start();
-    let mut h = open_online(&daemon);
+    let mut h = open_profiles(&daemon);
     assert!(
         SEED.iter()
             .all(|name| !summary(&h, name).contains("Active")),
@@ -169,7 +194,8 @@ fn only_the_profile_on_the_keyboard_is_active() {
 
 #[test]
 fn using_a_profile_warns_when_it_would_replace_unapplied_changes() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     let warning = "replaces the changes you have not applied";
     assert!(!has_text(&h, warning), "nothing to lose yet");
     h.state_mut().draft_mut().effect = EffectId::STARLIGHT;
@@ -179,7 +205,8 @@ fn using_a_profile_warns_when_it_would_replace_unapplied_changes() {
 
 #[test]
 fn saving_stores_the_draft_as_a_new_profile_at_the_end_and_selects_it() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     {
         let draft = h.state_mut().draft_mut();
         draft.effect = EffectId::STARLIGHT;
@@ -202,20 +229,36 @@ fn saving_stores_the_draft_as_a_new_profile_at_the_end_and_selects_it() {
         "",
         "the field is ready for the next name"
     );
+
+    // Another client sees it: the daemon holds the profile, not the window.
+    let (stored, _) = common::daemon_profiles(&daemon);
+    let saved = stored.last().expect("the daemon has profiles");
+    assert_eq!(
+        (saved.id.as_str(), saved.name.as_str()),
+        ("game-night", "Game night")
+    );
+    assert_eq!(saved.settings.effect, "starlight");
+    assert_eq!(saved.settings.brightness, 80);
 }
 
 #[test]
 fn enter_in_the_name_field_saves() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     type_in(&mut h, "New profile name", "Quick save");
     h.key_press(Key::Enter);
-    h.run();
+    common::settle(&mut h);
     assert_eq!(rows(&h).last().map(String::as_str), Some("Quick save"));
+    assert_eq!(
+        common::daemon_names(&daemon).last().map(String::as_str),
+        Some("Quick save")
+    );
 }
 
 #[test]
 fn a_profile_cannot_be_saved_without_a_valid_name() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     assert!(
         !has_text(&h, "Give the profile a name."),
         "no scolding up front"
@@ -256,7 +299,8 @@ fn a_profile_cannot_be_saved_without_a_valid_name() {
 
 #[test]
 fn a_saved_profile_can_never_be_dim_or_black() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     {
         let draft = h.state_mut().draft_mut();
         draft.brightness = 5;
@@ -274,7 +318,8 @@ fn a_saved_profile_can_never_be_dim_or_black() {
 
 #[test]
 fn arrow_keys_home_and_end_move_the_selection_through_the_list() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     pick(&mut h, "Allie Daily");
 
     h.key_press(Key::ArrowDown);
@@ -299,7 +344,8 @@ fn arrow_keys_home_and_end_move_the_selection_through_the_list() {
 
 #[test]
 fn rename_accepts_with_enter_and_cancels_with_escape() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     pick(&mut h, "Night Desk");
     click_button(&mut h, "Rename");
     assert!(
@@ -323,18 +369,24 @@ fn rename_accepts_with_enter_and_cancels_with_escape() {
     h.get_by_label("Profile name").type_text("Late desk");
     h.run();
     h.key_press(Key::Enter);
-    h.run();
+    common::settle(&mut h);
     assert!(h.query_by_label("Profile name").is_none());
     assert_eq!(
         rows(&h),
         ["Allie Daily", "Late desk", "Focus Wave", "Allie's Rainbow"]
+    );
+    assert_eq!(
+        common::daemon_names(&daemon),
+        rows(&h),
+        "the daemon has the new name"
     );
     assert_eq!(selected(&h), "Late desk");
 }
 
 #[test]
 fn rename_refuses_a_taken_name_but_allows_a_new_capitalisation() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     pick(&mut h, "Night Desk");
     click_button(&mut h, "Rename");
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -363,7 +415,8 @@ fn rename_refuses_a_taken_name_but_allows_a_new_capitalisation() {
 
 #[test]
 fn choosing_another_profile_closes_an_open_rename() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     click_button(&mut h, "Rename");
     pick(&mut h, "Focus Wave");
     assert!(h.query_by_label("Profile name").is_none());
@@ -372,7 +425,8 @@ fn choosing_another_profile_closes_an_open_rename() {
 
 #[test]
 fn duplicate_appends_a_copy_with_a_free_name() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     pick(&mut h, "Night Desk");
     click_button(&mut h, "Duplicate");
     assert_eq!(rows(&h).last().map(String::as_str), Some("Night Desk copy"));
@@ -386,7 +440,8 @@ fn duplicate_appends_a_copy_with_a_free_name() {
 
 #[test]
 fn duplicate_keeps_names_within_the_limit() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     let long = "A".repeat(40);
     save_as(&mut h, &long);
     click_button(&mut h, "Duplicate");
@@ -397,7 +452,8 @@ fn duplicate_keeps_names_within_the_limit() {
 
 #[test]
 fn deleting_asks_first_and_names_the_profile() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     pick(&mut h, "Night Desk");
     click_button(&mut h, "Delete");
     assert!(
@@ -423,17 +479,24 @@ fn deleting_asks_first_and_names_the_profile() {
     click_button(&mut h, "Delete “Night Desk”");
     assert_eq!(rows(&h), ["Allie Daily", "Focus Wave", "Allie's Rainbow"]);
     assert_eq!(selected(&h), "Focus Wave", "the next profile is chosen");
+    assert_eq!(
+        common::daemon_names(&daemon),
+        ["Allie Daily", "Focus Wave", "Allie's Rainbow"],
+        "the daemon deleted it"
+    );
 }
 
 #[test]
 fn the_last_profile_cannot_be_deleted() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     for _ in 0..3 {
         click_button(&mut h, "Delete");
         let name = selected_name_in_dialog(&h);
         click_button(&mut h, &format!("Delete “{name}”"));
     }
     assert_eq!(rows(&h).len(), 1);
+    assert_eq!(common::daemon_names(&daemon).len(), 1);
     let delete = h.get_by_role_and_label(Role::Button, "Delete");
     assert!(delete.accesskit_node().is_disabled());
     delete.click();
@@ -442,6 +505,7 @@ fn the_last_profile_cannot_be_deleted() {
         h.query_by_role_and_label(Role::Button, "Cancel").is_none(),
         "no dialog opens"
     );
+    assert_eq!(common::daemon_names(&daemon).len(), 1, "the last one stays");
 }
 
 /// The name in the open delete dialog's confirm button.
@@ -459,7 +523,8 @@ fn selected_name_in_dialog(h: &Harness<'_, App>) -> String {
 
 #[test]
 fn updating_from_current_settings_can_be_undone() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     {
         let draft = h.state_mut().draft_mut();
         draft.effect = EffectId::WAVE;
@@ -472,6 +537,10 @@ fn updating_from_current_settings_can_be_undone() {
         &h,
         "Updated “Allie Daily” from your current settings."
     ));
+    assert_eq!(
+        common::daemon_profiles(&daemon).0[0].settings.effect,
+        "wave"
+    );
     assert!(
         h.get_by_role_and_label(Role::Button, "Update from current settings")
             .accesskit_node()
@@ -482,11 +551,17 @@ fn updating_from_current_settings_can_be_undone() {
     click_button(&mut h, "Undo");
     assert!(summary(&h, "Allie Daily").starts_with("Static, 72%"));
     assert!(h.query_by_role_and_label(Role::Button, "Undo").is_none());
+    let (stored, _) = common::daemon_profiles(&daemon);
+    assert_eq!(
+        stored[0].settings.effect, "static",
+        "the daemon got it back too"
+    );
 }
 
 #[test]
 fn updating_one_profile_leaves_the_others_alone() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     h.state_mut().draft_mut().brightness = 99;
     h.run();
     pick(&mut h, "Focus Wave");
@@ -497,7 +572,8 @@ fn updating_one_profile_leaves_the_others_alone() {
 
 #[test]
 fn a_profile_with_custom_underglow_says_so() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     h.state_mut()
         .document_mut()
         .lightbar
@@ -516,7 +592,8 @@ fn a_profile_with_custom_underglow_says_so() {
 
 #[test]
 fn the_screen_fits_without_scrolling_at_common_sizes() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     assert_fits(&mut h, "seed profiles");
 
     for name in SEED {
@@ -533,7 +610,8 @@ fn the_screen_fits_without_scrolling_at_common_sizes() {
 
 #[test]
 fn the_page_does_not_scroll_when_the_list_is_long() {
-    let mut h = open_at(Vec2::new(1280.0, 720.0));
+    let daemon = common::TestDaemon::start();
+    let mut h = open_at(&daemon, Vec2::new(1280.0, 720.0));
     for n in 1..=8 {
         save_as(&mut h, &format!("Extra {n}"));
     }
@@ -570,7 +648,8 @@ fn the_page_does_not_scroll_when_the_list_is_long() {
 
 #[test]
 fn error_messages_and_dialogs_do_not_push_the_page_into_scrolling() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_profiles(&daemon);
     for n in 1..=4 {
         save_as(&mut h, &format!("Extra {n}"));
     }
@@ -593,11 +672,55 @@ fn error_messages_and_dialogs_do_not_push_the_page_into_scrolling() {
 
 #[test]
 fn a_narrow_window_still_shows_every_part_and_reports_the_scroll() {
-    let h = open_at(Vec2::new(629.0, 691.0));
+    let daemon = common::TestDaemon::start();
+    let h = open_at(&daemon, Vec2::new(629.0, 691.0));
     assert!(h.state().overflows(), "the stacked layout scrolls");
     assert!(
         h.query_by_role_and_label(Role::Button, "Use profile")
             .is_some()
     );
     assert_eq!(rows(&h), SEED);
+}
+
+#[test]
+fn a_refusal_from_the_daemon_is_shown_and_the_list_matches_the_daemon() {
+    let daemon = common::TestDaemon::start_with(sidewinderd::Persistence::Locked(
+        "unreadable on purpose".to_owned(),
+    ));
+    let mut h = open_profiles(&daemon);
+    save_as(&mut h, "Refused");
+    assert!(
+        has_text(&h, "left untouched"),
+        "the daemon's own sentence is shown"
+    );
+    assert_eq!(rows(&h), SEED, "the refused profile is not listed");
+    assert_eq!(common::daemon_names(&daemon), SEED);
+
+    pick(&mut h, "Night Desk");
+    click_button(&mut h, "Delete");
+    click_button(&mut h, "Delete “Night Desk”");
+    assert!(has_text(&h, "left untouched"));
+    assert_eq!(rows(&h), SEED, "a refused delete keeps the row");
+    assert_eq!(selected(&h), "Night Desk");
+    assert_eq!(common::daemon_names(&daemon), SEED);
+}
+
+#[test]
+fn without_the_service_the_screen_explains_instead_of_listing() {
+    let mut h = common::harness_with(
+        Vec2::new(1280.0, 800.0),
+        ThemeInput::FALLBACK_DARK,
+        AccentChoice::Theme,
+    );
+    h.state_mut().open(Screen::Profiles);
+    common::settle(&mut h);
+    assert!(rows(&h).is_empty(), "no list");
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Save profile")
+            .is_none(),
+        "nothing can be saved"
+    );
+    assert!(has_text(&h, "The keyboard service is not running"));
+    assert!(has_text(&h, "systemctl --user start sidewinderd"));
+    assert_fits(&mut h, "offline profiles");
 }
