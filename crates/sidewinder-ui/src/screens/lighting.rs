@@ -4,7 +4,7 @@
 
 use egui::{Align, Layout, RichText, TextStyle, Ui, Vec2};
 use sidewinder_core::{DeviceDef, Rgb};
-use sidewinder_engine::{Kind, ParamKind, ParamSpec, Params, Value, all};
+use sidewinder_engine::{Effect, EffectId, Kind, ParamKind, ParamSpec, Params, Value, all};
 
 use super::{Outcome, page};
 use crate::model::{COLOUR_PRESETS, Document, MIN_BRIGHTNESS};
@@ -105,7 +105,12 @@ fn effects(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, roomy: bool) {
     let columns = (((available + gap) / (CARD_MIN_WIDTH + gap)).floor() as usize).max(1);
     let width = (available - gap * (columns as f32 - 1.0)) / columns as f32;
     let layout = layout(ui.ctx(), device);
-    for row in all().chunks(columns) {
+    let offered: Vec<&dyn Effect> = all()
+        .iter()
+        .copied()
+        .filter(|effect| offers(device, *effect))
+        .collect();
+    for row in offered.chunks(columns) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for &effect in row {
@@ -117,6 +122,19 @@ fn effects(ui: &mut Ui, device: &DeviceDef, doc: &mut Document, roomy: bool) {
             }
         });
     }
+}
+
+/// Whether the keyboard can run `effect`: the ones sent as a firmware command
+/// must be in its definition; streamed effects and per-key colours work on any.
+fn offers(device: &DeviceDef, effect: &dyn Effect) -> bool {
+    let firmware_command = effect.kind() == Kind::Firmware
+        && !effect.accepts_key_overrides()
+        && effect.id() != EffectId::DIRECT;
+    !firmware_command
+        || device
+            .hw_effects
+            .iter()
+            .any(|id| id == effect.id().as_str())
 }
 
 fn field_label(ui: &mut Ui, label: &str, value: Option<String>) {
