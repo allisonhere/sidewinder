@@ -242,7 +242,7 @@ Each phase ends with something you can see. Hardware lighting commands are sent
 | 2 | **Design spec + egui mock screens** (static data, fake device) | **Built, awaiting your critique.** Shell and all five screens on mock data, `DESIGN.md`, ~118 tests, review renders. | No |
 | 3 | Engine: port the 8 working effects, safety clamp, shared preview | **Done.** `sidewinder-engine`: 8 effects with typed parameter specs, `compose()` with per-LED overrides, safety rules; the UI preview and inspector now run on it, animated. | No |
 | 4 | Backend (OpenRGB SDK) + `sidewinderd` + socket + `sidewinderctl` + profile store | **4a done, not yet run on the keyboard:** `sidewinder-ipc`, `sidewinder-backend` (OpenRGB CLI for firmware effects, SDK for frames, recording and dry-run backends), `sidewinder-profiles` (versioned store, legacy import), `sidewinderd`, `sidewinderctl`; all tested against fakes. **4b open:** supervise `openrgb --server`, re-detect after USB re-enumeration or resume, first run on the real keyboard. | Only on your ask |
-| 5 | UI wired to daemon; parity checklist; Omarchy menu + Noctalia switch to `sidewinderctl` | **5a done:** Apply goes through `sidewinderd` (status chip, errors, retry, start from the keyboard's state), `scripts/install.sh` and `packaging/sidewinderd.service`. **5b open:** Profiles screen on the service's profiles, Omarchy menu and Noctalia scripts, retire the Node app. | Only on your ask |
+| 5 | UI wired to daemon; parity checklist; Omarchy menu + Noctalia switch to `sidewinderctl` | **Done except retiring the Node app.** Apply and Profiles go through `sidewinderd`; `scripts/install.sh` installs the daemon unit, launcher, quick-apply menu and the Omarchy menu rows. **Open:** disable `razer-keyboard-ui.service` (your call), a parity pass against the old web app. | Only on your ask |
 | 6 | `razer-hid` direct backend, effect by effect, each verified by you on the keyboard | OpenRGB becomes optional | Yes, each step agreed |
 | 7 | OLED integration (section 7) | OLED tab | Yes |
 | 8 | Second device / extra effects (proves extensibility) | A second data file works | Needs the hardware |
@@ -319,3 +319,10 @@ First run on the keyboard (`sidewinderctl apply static --colour 00aaff --brightn
 
 `sidewinderd --backend dry-run` runs the whole daemon with no backend, printing
 what it would send. Use it to try `sidewinderctl` or the UI first.
+
+## Review follow-ups not done yet
+
+From the daemon review (lower priority): the profile loader drops a profile it
+cannot read without keeping a backup; no cap on the number of profiles (a list
+longer than 256 KiB would not fit one reply); the watcher does not restart a
+source that exits (for example a restarted D-Bus), so resume events would stop.
