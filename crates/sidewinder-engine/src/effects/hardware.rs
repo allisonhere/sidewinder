@@ -3,7 +3,7 @@ use std::f32::consts::TAU;
 
 use sidewinder_core::Rgb;
 
-use super::{BLUE, DIRECTION, ROSE, SPEED, colour, hash};
+use super::{BLUE, DIRECTION, RED, SPEED, colour, hash};
 use crate::colour::{hsv, lerp, scale};
 use crate::effect::{Effect, EffectId, Kind, RenderContext};
 use crate::frame::Frame;
@@ -66,7 +66,7 @@ impl Effect for Breathing {
     fn params(&self) -> &'static [ParamSpec] {
         const SPECS: &[ParamSpec] = &[
             colour("colour", "First colour", BLUE),
-            colour("colour2", "Second colour", ROSE),
+            colour("colour2", "Second colour", RED),
         ];
         SPECS
     }
@@ -255,7 +255,7 @@ impl Effect for Starlight {
     fn params(&self) -> &'static [ParamSpec] {
         const SPECS: &[ParamSpec] = &[
             colour("colour", "First colour", BLUE),
-            colour("colour2", "Second colour", ROSE),
+            colour("colour2", "Second colour", RED),
             SPEED,
         ];
         SPECS

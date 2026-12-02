@@ -42,8 +42,8 @@ const fn colour(id: &'static str, label: &'static str, default: Rgb) -> ParamSpe
 
 /// The first colour, #00aaff.
 const BLUE: Rgb = Rgb::new(0x00, 0xaa, 0xff);
-/// The second colour, #ff375f.
-const ROSE: Rgb = Rgb::new(0xff, 0x37, 0x5f);
+/// The second colour, a full red: a pale red looks washed out on an LED.
+const RED: Rgb = Rgb::new(0xff, 0x00, 0x00);
 
 const SPEED: ParamSpec = ParamSpec {
     id: "speed",

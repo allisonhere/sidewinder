@@ -96,12 +96,17 @@ impl Document {
 }
 
 /// Colours offered as one-click choices.
+///
+/// They are chosen for the keyboard, not the screen: an LED mixes its colour
+/// from three emitters, and a pale colour (every channel high, such as
+/// `#a78bfa` or `#ff375f`) looks washed out there. These keep one or two
+/// channels full and the rest off, so they look saturated on the board.
 pub const COLOUR_PRESETS: [Rgb; 6] = [
     Rgb::new(0x00, 0xd5, 0xff),
-    Rgb::new(0x44, 0xff, 0x88),
-    Rgb::new(0xff, 0x37, 0x5f),
-    Rgb::new(0xff, 0xd1, 0x66),
-    Rgb::new(0xa7, 0x8b, 0xfa),
+    Rgb::new(0x00, 0xff, 0x40),
+    Rgb::new(0xff, 0x00, 0x00),
+    Rgb::new(0xff, 0xc8, 0x00),
+    Rgb::new(0x80, 0x00, 0xff),
     Rgb::new(0xff, 0xff, 0xff),
 ];
 

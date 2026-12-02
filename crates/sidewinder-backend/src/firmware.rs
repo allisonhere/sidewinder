@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn unset_parameters_use_the_effect_defaults() {
-        // Defaults: #00aaff, #ff375f, speed 50.
+        // Defaults: #00aaff, #ff0000, speed 50.
         assert_eq!(
             args(&settings(EffectId::STATIC, 65, &[])),
             expected(&[
@@ -284,7 +284,7 @@ mod tests {
                 "--mode",
                 "starlight",
                 "--color",
-                "00AAFF,FF375F",
+                "00AAFF,FF0000",
                 "--brightness",
                 "65",
                 "--speed",

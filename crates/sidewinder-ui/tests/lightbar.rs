@@ -122,7 +122,7 @@ fn choosing_a_colour_paints_the_selected_leds_straight_into_the_draft() {
     );
     assert_eq!(
         led(&h, "Left LED 2").accesskit_node().value().as_deref(),
-        Some("#ff375f"),
+        Some("#ff0000"),
         "the segment reports its colour"
     );
     assert_eq!(

@@ -85,7 +85,7 @@ fn undo_and_redo_step_through_strokes() {
 #[test]
 fn clicking_and_dragging_paint_keys_with_the_chosen_colour() {
     let mut h = matrix_harness();
-    h.get_by_role_and_label(Role::RadioButton, "Paint colour #ff375f")
+    h.get_by_role_and_label(Role::RadioButton, "Paint colour #ff0000")
         .click();
     h.run();
 
@@ -112,7 +112,7 @@ fn clicking_and_dragging_paint_keys_with_the_chosen_colour() {
     for cell in cells {
         assert_eq!(
             h.state().document().key_colour(cell.0, cell.1),
-            Rgb::new(0xff, 0x37, 0x5f)
+            Rgb::new(0xff, 0x00, 0x00)
         );
     }
 }
@@ -153,14 +153,14 @@ fn fill_all_sets_the_base_and_clear_painting_returns_painted_keys_to_it() {
     h.run();
     assert!(painted(&h).is_empty());
 
-    h.get_by_role_and_label(Role::RadioButton, "Paint colour #44ff88")
+    h.get_by_role_and_label(Role::RadioButton, "Paint colour #00ff40")
         .click();
     h.run();
     h.get_by_label("Fill all keys").click();
     h.run();
     assert_eq!(
         h.state().document().base_colour(),
-        Rgb::new(0x44, 0xff, 0x88)
+        Rgb::new(0x00, 0xff, 0x40)
     );
     assert!(painted(&h).is_empty());
     // Undo brings the old base back.
@@ -168,7 +168,7 @@ fn fill_all_sets_the_base_and_clear_painting_returns_painted_keys_to_it() {
     h.run();
     assert_ne!(
         h.state().document().base_colour(),
-        Rgb::new(0x44, 0xff, 0x88)
+        Rgb::new(0x00, 0xff, 0x40)
     );
 }
 
