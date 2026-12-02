@@ -6,7 +6,9 @@
 #   `razer_huntsman_common_layout`, KeyboardLayoutManager, ANSI QWERTY), not read
 #   from a keyboard. The same method reproduces the BlackWidow V4 Pro 75% dump
 #   exactly. Derived from OpenRGB, GPL-2.0-or-later.
-#   UNVERIFIED: nobody has run this definition on a Huntsman Elite yet.
+#   Run on a real Huntsman Elite (2026-12-02): Vertical rainbow, a streamed
+#   software effect, applied and lit the board. Not yet checked: the firmware
+#   effects, Custom keys, the key names against a live OpenRGB list.
 #   key widths / gaps: standard full-size ANSI key units, PROVISIONAL, not measured.
 #   The 4 media keys sit above the number pad; the volume wheel has no LED of its own.
 #   matrix rows 6..8 are the edge underglow zone ("Underglow LED 1".."66" in
