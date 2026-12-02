@@ -71,7 +71,7 @@ pub fn nav_item(ui: &mut Ui, label: &str, selected: bool) -> Response {
 /// A square icon button with a gear, for settings that are not a page. `label`
 /// names it for screen readers.
 pub fn settings_button(ui: &mut Ui, label: &str) -> Response {
-    const SIDE: f32 = 36.0;
+    const SIDE: f32 = 30.0;
     const TEETH: usize = 8;
     let p = palette(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(SIDE), Sense::click());
@@ -83,14 +83,18 @@ pub fn settings_button(ui: &mut Ui, label: &str) -> Response {
     } else if response.hovered() {
         ui.painter().rect_filled(rect, corner, color(p.hover));
     }
+    // Quiet at rest (the strong border colour keeps 3:1 against the bar),
+    // brighter under the pointer.
     let ink = color(if response.hovered() || response.has_focus() {
-        p.text
-    } else {
         p.text_muted
+    } else {
+        p.border_strong
     });
-    let stroke = Stroke::new(1.6, ink);
+    let stroke = Stroke::new(1.5, ink);
     let centre = rect.center();
-    let (outer, root, hub) = (10.0_f32, 7.4_f32, 3.2_f32);
+    // Drawn for a 36-point button; scaled to the actual one.
+    let k = SIDE / 36.0;
+    let (outer, root, hub) = (10.0 * k, 7.4 * k, 3.2 * k);
     // Each tooth is a trapezoid: two points on the root circle, two on the tip.
     let step = std::f32::consts::TAU / TEETH as f32;
     let mut outline = Vec::with_capacity(TEETH * 4);

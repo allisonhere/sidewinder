@@ -515,8 +515,6 @@ impl App {
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.add_space(space::SM);
-            self.appearance_menu(ui);
-            ui.add_space(space::SM);
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), LOGO_SIZE),
                 Layout::top_down(Align::Center),
@@ -531,15 +529,8 @@ impl App {
         });
     }
 
-    fn appearance_menu(&mut self, ui: &mut Ui) {
-        let row = ui
-            .allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 36.0),
-                Layout::top_down(Align::Center),
-                |ui| settings_button(ui, "Appearance"),
-            )
-            .inner;
-        egui::Popup::menu(&row)
+    fn appearance_menu(&mut self, row: &egui::Response) {
+        egui::Popup::menu(row)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_min_width(260.0);
@@ -607,12 +598,13 @@ impl App {
             });
     }
 
-    fn top_bar(&self, ui: &mut Ui) {
+    fn top_bar(&mut self, ui: &mut Ui) {
         let p = self.palette;
         let transport = self.device.usb.first().map_or("", |id| match id.transport {
             Transport::Wired => "Wired",
             Transport::Wireless => "Wireless",
         });
+        let mut gear = None;
         egui::Sides::new().shrink_left().truncate().show(
             ui,
             |ui| {
@@ -626,22 +618,30 @@ impl App {
                     chip(ui, transport, ChipTone::Neutral);
                 }
             },
-            |ui| match &self.connection {
-                Connection::Connecting => {}
-                Connection::Offline(why) => {
-                    chip(ui, "Service not running", ChipTone::Notice).on_hover_text(format!(
-                        "Nothing can reach the keyboard until sidewinderd runs.\nStart it with: systemctl --user start sidewinderd\n({why})"
-                    ));
-                }
-                Connection::Online(_) if self.connection.keyboard_found() => {
-                    chip(ui, "Connected", ChipTone::Neutral);
-                }
-                Connection::Online(_) => {
-                    chip(ui, "Keyboard not found", ChipTone::Notice)
-                        .on_hover_text("sidewinderd is running, but the keyboard is not on the USB bus.");
+            |ui| {
+                // Right to left: the gear is the rightmost, the status beside it.
+                gear = Some(settings_button(ui, "Appearance"));
+                match &self.connection {
+                    Connection::Connecting => {}
+                    Connection::Offline(why) => {
+                        chip(ui, "Service not running", ChipTone::Notice).on_hover_text(format!(
+                            "Nothing can reach the keyboard until sidewinderd runs.\nStart it with: systemctl --user start sidewinderd\n({why})"
+                        ));
+                    }
+                    Connection::Online(_) if self.connection.keyboard_found() => {
+                        chip(ui, "Connected", ChipTone::Neutral);
+                    }
+                    Connection::Online(_) => {
+                        chip(ui, "Keyboard not found", ChipTone::Notice).on_hover_text(
+                            "sidewinderd is running, but the keyboard is not on the USB bus.",
+                        );
+                    }
                 }
             },
         );
+        if let Some(gear) = gear {
+            self.appearance_menu(&gear);
+        }
     }
 
     fn action_bar(&mut self, ui: &mut Ui) {
