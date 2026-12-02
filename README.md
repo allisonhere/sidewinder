@@ -1,3 +1,5 @@
+<p align="center"><img src="packaging/icons/256x256/sidewinder.png" alt="Sidewinder logo" width="160"></p>
+
 # Sidewinder
 
 Native lighting control for Razer keyboards on Linux. A Rust daemon owns the
@@ -48,9 +50,11 @@ daemon, not only in the window:
 | `sidewinderctl` | Command-line client |
 | `sidewinder-ui` | The window |
 
-Adding a keyboard of a known family means adding a definition file; adding an
-effect means adding one Rust type, and the window builds its controls from the
-effect's parameter list.
+Adding a keyboard of a known family means adding a definition file and listing it
+in `sidewinder-devices`; adding an effect means adding one Rust type, and the
+window builds its controls from the effect's parameter list. Today the daemon and
+the window both use the first built-in definition, so a second keyboard also needs
+device selection by the connected USB id (planned, see [PLAN.md](PLAN.md)).
 
 ## Requirements
 
@@ -69,7 +73,8 @@ scripts/install.sh --enable   # also start sidewinderd now and at login
 
 The daemon looks for OpenRGB at `~/Projects/OpenRGB/build/openrgb`; change the
 path in `packaging/sidewinderd.service` (or pass `--openrgb`). Installing also
-adds a launcher, a desktop entry and, if you use Omarchy, rows in its menu.
+adds a launcher, a desktop entry with the Sidewinder icon (from
+`packaging/icons/`) and, if you use Omarchy, rows in its menu.
 
 ## Use
 

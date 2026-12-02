@@ -20,8 +20,8 @@ writes PNGs to `/tmp/sidewinder-review/` (dark, light, minimum size, tiled size,
 
 | Region | Content |
 |---|---|
-| Navigation rail (208 pt, 148 pt below 860 pt window width) | App name, five screens, Appearance |
-| Top bar | Device name, transport chip, "Design preview" chip |
+| Navigation rail (208 pt, 148 pt below 860 pt window width) | App name and five screens; the logo, 112 pt and centred, sits at the bottom |
+| Top bar | Device name, transport chip; on the right the connection chip, then the Appearance gear (rightmost, muted at rest) |
 | Content | Screen title, then columns (below) |
 | Action bar | Status text left; Revert (secondary) and Apply (primary) right |
 
@@ -120,7 +120,7 @@ settings".
   keys be flatter?
 - Do the swatch presets plus a hex field suffice, or do you want a full picker
   (an OKLCH plane) in an inspector popover?
-- Navigation as a text-only rail, or icons plus labels? (No icon set chosen yet.)
+- Navigation as a text-only rail, or icons plus labels? (Still text only; the logo and the Appearance gear are the only pictures.)
 - At 1280x1024 the lower quarter of the page is empty. Leave it, or fill it (a larger keyboard, or a summary strip)?
 - Which effects need a richer control than a colour and two sliders?
 
@@ -178,7 +178,7 @@ code:
   laid over by the same `compose()` the daemon will use.
 - **Motion.** Animated effects redraw at about 30 frames a second only while
   they are on screen; a still effect (Static, Custom keys) lets the window idle.
-  Appearance has "Animate previews"; off shows one still frame and nothing
+  The Appearance menu (the gear in the top bar) has "Animate previews"; off shows one still frame and nothing
   repaints on its own. Reactive and Starlight cannot know your key presses or the
   firmware's randomness, so the preview simulates them with a fixed pattern.
 - **Controls.** The inspector builds one control per `ParamSpec` of the chosen
@@ -237,5 +237,5 @@ after a change, so a drag writes once, and is read at the next start.
 
 ## Not built yet
 
-Icons; the lit-key halo and the other open questions above; a second keyboard
-model; the OLED.
+A full icon set (only the logo and the Appearance gear exist); the lit-key halo
+and the other open questions above; a second keyboard model; the OLED.

@@ -3,9 +3,10 @@
 Replacement for `~/Projects/razer-keyboard-ui` (React + Node + patched OpenRGB).
 Brand-neutral on purpose: more keyboards and brands are expected later.
 
-Status: phases 0 and 1 are done (workspace, licence, device definition, layout
-geometry; no hardware writes). Nothing user-facing exists yet. The old app keeps
-running until this one passes the parity checklist (section 9).
+Status: phases 0 to 5 are built. The window, daemon and `sidewinderctl` run on
+the BlackWidow V4 Pro 75%. Open: retiring the old Node app and its parity pass
+(section 9), then phase 8 (more keyboards, plan below). The old app keeps running
+until the parity checklist passes.
 
 ## 1. Goals
 
@@ -239,13 +240,13 @@ Each phase ends with something you can see. Hardware lighting commands are sent
 |---|---|---|---|
 | 0 | Licence decision, name, repo, check script (`fmt`, `clippy`, `test`) | Workspace builds, **done** | No |
 | 1 | `sidewinder-core` + device definition for the V4 Pro 75% + layout geometry | Loader + 12 tests, layout rendered to SVG, **done** | No (read-only SDK query) |
-| 2 | **Design spec + egui mock screens** (static data, fake device) | **Built, awaiting your critique.** Shell and all five screens on mock data, `DESIGN.md`, ~118 tests, review renders. | No |
+| 2 | **Design spec + egui mock screens** (static data, fake device) | **Done.** Shell and all five screens, `DESIGN.md`, review renders; the design has been revised from your feedback since (logo, Appearance gear). | No |
 | 3 | Engine: port the 8 working effects, safety clamp, shared preview | **Done.** `sidewinder-engine`: 8 effects with typed parameter specs, `compose()` with per-LED overrides, safety rules; the UI preview and inspector now run on it, animated. | No |
-| 4 | Backend (OpenRGB SDK) + `sidewinderd` + socket + `sidewinderctl` + profile store | **4a done, not yet run on the keyboard:** `sidewinder-ipc`, `sidewinder-backend` (OpenRGB CLI for firmware effects, SDK for frames, recording and dry-run backends), `sidewinder-profiles` (versioned store, legacy import), `sidewinderd`, `sidewinderctl`; all tested against fakes. **4b open:** supervise `openrgb --server`, re-detect after USB re-enumeration or resume, first run on the real keyboard. | Only on your ask |
+| 4 | Backend (OpenRGB SDK) + `sidewinderd` + socket + `sidewinderctl` + profile store | **Done.** 4a: `sidewinder-ipc`, `sidewinder-backend` (OpenRGB CLI for firmware effects, SDK for frames, recording and dry-run backends), `sidewinder-profiles` (versioned store, legacy import), `sidewinderd`, `sidewinderctl`, tested against fakes. 4b (`5fd79ae`): lazy `openrgb --server` supervisor, recovery, re-enumeration watcher. First run on the keyboard confirmed (see "Phase 4a" below); painted keys and underglow frames are not tried on hardware yet. | Only on your ask |
 | 5 | UI wired to daemon; parity checklist; Omarchy menu + Noctalia switch to `sidewinderctl` | **Done except retiring the Node app.** Apply and Profiles go through `sidewinderd`; `scripts/install.sh` installs the daemon unit, launcher, quick-apply menu and the Omarchy menu rows. **Open:** disable `razer-keyboard-ui.service` (your call), a parity pass against the old web app. | Only on your ask |
 | 6 | `razer-hid` direct backend, effect by effect, each verified by you on the keyboard | OpenRGB becomes optional | Yes, each step agreed |
 | 7 | OLED integration (section 7) | OLED tab | Yes |
-| 8 | Second device / extra effects (proves extensibility) | A second data file works | Needs the hardware |
+| 8 | Second device / extra effects (proves extensibility); plan in "Phase 8 plan" below | A second data file works | Needs the hardware |
 
 Phase 2 is deliberately **before** any wiring: you review the design while it is
 still cheap to change.
@@ -320,9 +321,46 @@ First run on the keyboard (`sidewinderctl apply static --colour 00aaff --brightn
 `sidewinderd --backend dry-run` runs the whole daemon with no backend, printing
 what it would send. Use it to try `sidewinderctl` or the UI first.
 
-## Review follow-ups not done yet
+## Review follow-ups
 
-From the daemon review (lower priority): the profile loader drops a profile it
-cannot read without keeping a backup; no cap on the number of profiles (a list
-longer than 256 KiB would not fit one reply); the watcher does not restart a
-source that exits (for example a restarted D-Bus), so resume events would stop.
+From the daemon review: a profile the loader cannot read is backed up instead of
+dropped, the number of profiles is capped, and the watcher restarts a source that
+exits. All three were done in `b3a9e0a`.
+
+## Phase 8 plan: more keyboards
+
+Goal: support the popular Razer boards for other users, without a hand-written
+layout for every model.
+
+1. **Device selection.** `sidewinderd` (`main.rs`) and the window (`app.rs`) take
+   `builtin().first()`. Pick the definition for the connected USB id
+   (`find_by_usb` / `is_connected`) and let the window ask the daemon which one it
+   chose. Check the Lightbar and Device screens for a board without underglow or
+   OLED. Several boards at once needs a picker and can wait.
+2. **Generic fallback.** A keyboard OpenRGB knows but we have no definition for is
+   drawn as a plain grid from the live LED list. Lighting, effects and profiles
+   work; key shapes are approximate and the screen says the layout is unverified.
+3. **Generator.** One command builds a draft definition from an OpenRGB SDK dump
+   (LED names, matrix) and openrazer's `keyboards.py` (USB ids, matrix size, the
+   effect methods each model supports). A person with the board checks it before
+   it is committed. Key widths stay `provisional`.
+4. **Curated set.** Ship checked definitions for the common families (BlackWidow
+   V3/V4, Huntsman V2/V3) as people with the hardware confirm them.
+
+Sources and what each gives: OpenRGB `Controllers/RazerController/RazerDevices.cpp`
+(GPL-2.0-or-later; matrix and LED layout as edits to a base layout, no key
+widths); openrazer `daemon/openrazer_daemon/hardware/keyboards.py`
+(GPL-2.0-or-later; USB ids, matrix size, effect methods, no LED names; its
+`DEVICE_IMAGE` URLs belong to Razer and are not used). Keep the SPDX header and
+credit the source in any file derived from them. The openrazer kernel driver is
+also the reference for the direct HID protocol (phase 6).
+
+Every new board starts unverified; only a keyboard someone has run counts as
+supported. Hardware commands are still sent only on request.
+
+## Window assets
+
+`media/images/sidewinder.png` is the source art. `packaging/icons/{256x256,512x512}/`
+are the sizes `scripts/install.sh` copies into the hicolor icon theme; the 256 px
+copy is also embedded as the window icon and drawn at 112 pt in the navigation
+rail. The Appearance control is a painted gear in the top bar.
