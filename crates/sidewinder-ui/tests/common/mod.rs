@@ -3,8 +3,15 @@
 //! real Omarchy themes and the screen sizes the app must fit without scrolling.
 #![allow(dead_code, missing_docs)]
 
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
 use egui::Vec2;
 use egui_kittest::Harness;
+use sidewinder_backend::RecordingBackend;
 use sidewinder_core::Rgb;
 use sidewinder_engine::{EffectId, Settings, Value};
 use sidewinder_ui::App;
@@ -41,8 +48,101 @@ pub fn latte() -> ThemeInput {
     }
 }
 
-/// An app in a window of `size`, following `theme` through the Omarchy source.
+/// A real daemon on a temporary socket with a recording backend: nothing
+/// reaches hardware, and the test can read every command it was sent.
+pub struct TestDaemon {
+    /// The socket the daemon listens on.
+    pub socket: PathBuf,
+    /// Every command the daemon sent to its backend.
+    pub backend: RecordingBackend,
+    shutdown: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    _dir: tempfile::TempDir,
+}
+
+impl TestDaemon {
+    /// Start a daemon with the built-in profiles and a connected keyboard.
+    pub fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("sidewinder.sock");
+        let backend = RecordingBackend::new();
+        let daemon = Arc::new(sidewinderd::Daemon::new(
+            &sidewinder_devices::builtin()[0],
+            Box::new(backend.clone()),
+            sidewinder_profiles::Collection::seeded(),
+            sidewinderd::Persistence::Memory,
+            sidewinderd::Options::default(),
+        ));
+        let listener = sidewinderd::bind(&socket).unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&shutdown);
+        let thread = std::thread::spawn(move || {
+            sidewinderd::serve(&daemon, &listener, &flag).unwrap();
+            daemon.shutdown();
+        });
+        Self {
+            socket,
+            backend,
+            shutdown,
+            thread: Some(thread),
+            _dir: dir,
+        }
+    }
+}
+
+impl Drop for TestDaemon {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap();
+        }
+    }
+}
+
+/// Step frames until the app has no request waiting for the daemon.
+pub fn settle(harness: &mut Harness<'_, App>) {
+    let start = Instant::now();
+    loop {
+        harness.run();
+        if !harness.state().busy() {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the daemon never answered"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A socket nothing listens on: the app starts with no daemon.
+pub fn no_daemon() -> PathBuf {
+    PathBuf::from("/nonexistent/sidewinder.sock")
+}
+
+/// An app in a window of `size`, following `theme` through the Omarchy source,
+/// with no daemon running.
 pub fn harness_with(size: Vec2, theme: ThemeInput, accent: AccentChoice) -> Harness<'static, App> {
+    harness_at(size, theme, accent, no_daemon())
+}
+
+/// The default test app connected to `daemon`, with the answer to its first
+/// status request already in.
+pub fn harness_online(daemon: &TestDaemon) -> Harness<'static, App> {
+    harness_at(
+        Vec2::new(1180.0, 760.0),
+        ThemeInput::FALLBACK_DARK,
+        AccentChoice::Theme,
+        daemon.socket.clone(),
+    )
+}
+
+fn harness_at(
+    size: Vec2,
+    theme: ThemeInput,
+    accent: AccentChoice,
+    socket: PathBuf,
+) -> Harness<'static, App> {
     let appearance = Appearance {
         source: ThemeSource::Omarchy,
         accent,
@@ -55,8 +155,10 @@ pub fn harness_with(size: Vec2, theme: ThemeInput, accent: AccentChoice) -> Harn
         } else {
             egui::Theme::Light
         })
-        .build_eframe(move |cc| App::with_appearance(&cc.egui_ctx, appearance, Some(theme)));
-    harness.run();
+        .build_eframe(move |cc| {
+            App::with_appearance(&cc.egui_ctx, appearance, Some(theme), socket)
+        });
+    settle(&mut harness);
     harness
 }
 

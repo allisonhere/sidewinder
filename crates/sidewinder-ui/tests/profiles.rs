@@ -30,7 +30,15 @@ fn open_profiles() -> Harness<'static, App> {
 
 fn click_button(h: &mut Harness<'_, App>, label: &str) {
     h.get_by_role_and_label(Role::Button, label).click();
+    common::settle(h);
+}
+
+/// The Profiles screen with a daemon behind it, for tests that apply.
+fn open_online(daemon: &common::TestDaemon) -> Harness<'static, App> {
+    let mut h = common::harness_online(daemon);
+    h.state_mut().open(Screen::Profiles);
     h.run();
+    h
 }
 
 fn pick(h: &mut Harness<'_, App>, name: &str) {
@@ -115,7 +123,8 @@ fn choosing_a_profile_shows_it_without_changing_the_draft() {
 
 #[test]
 fn using_a_profile_loads_it_and_sends_it_to_the_keyboard() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_online(&daemon);
     pick(&mut h, "Focus Wave");
     click_button(&mut h, "Use profile");
 
@@ -124,12 +133,13 @@ fn using_a_profile_loads_it_and_sends_it_to_the_keyboard() {
     assert_eq!(draft.brightness, 55);
     assert_eq!(common::speed(&draft), 56);
     assert_eq!(h.state().applied().effect, EffectId::WAVE, "it was applied");
-    assert!(has_text(&h, "Applied (design preview"));
+    assert!(has_text(&h, "Applied to the keyboard"));
 }
 
 #[test]
 fn only_the_profile_on_the_keyboard_is_active() {
-    let mut h = open_profiles();
+    let daemon = common::TestDaemon::start();
+    let mut h = open_online(&daemon);
     assert!(
         SEED.iter()
             .all(|name| !summary(&h, name).contains("Active")),
@@ -150,7 +160,7 @@ fn only_the_profile_on_the_keyboard_is_active() {
     h.state_mut().draft_mut().brightness = 90;
     h.run();
     h.get_by_label("Apply to keyboard").click();
-    h.run();
+    common::settle(&mut h);
     assert!(
         SEED.iter()
             .all(|name| !summary(&h, name).contains("Active"))

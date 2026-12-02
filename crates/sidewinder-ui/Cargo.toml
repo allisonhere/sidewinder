@@ -13,6 +13,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 sidewinder-core = { path = "../sidewinder-core" }
 sidewinder-devices = { path = "../sidewinder-devices" }
 sidewinder-engine = { version = "0.1.0", path = "../sidewinder-engine" }
+sidewinder-ipc = { version = "0.1.0", path = "../sidewinder-ipc" }
 toml = "1.2.3"
 
 [lints]
@@ -20,3 +21,7 @@ workspace = true
 
 [dev-dependencies]
 egui_kittest = { version = "0.36", features = ["eframe", "snapshot", "wgpu"] }
+sidewinder-backend = { path = "../sidewinder-backend" }
+sidewinder-profiles = { path = "../sidewinder-profiles" }
+sidewinderd = { path = "../sidewinderd" }
+tempfile = "3.27.0"

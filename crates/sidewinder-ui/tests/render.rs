@@ -50,7 +50,12 @@ fn render(
             egui::Theme::Light
         })
         .build_eframe(|cc| {
-            let mut app = App::with_appearance(&cc.egui_ctx, appearance, Some(theme));
+            let mut app = App::with_appearance(
+                &cc.egui_ctx,
+                appearance,
+                Some(theme),
+                std::path::PathBuf::from("/nonexistent/sidewinder.sock"),
+            );
             if let Some(setup) = setup.take() {
                 setup(&mut app);
             }

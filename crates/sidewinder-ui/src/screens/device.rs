@@ -10,6 +10,7 @@ use sidewinder_core::{DeviceDef, LayoutStatus, Transport, UsbId};
 
 use super::Outcome;
 use crate::model::MIN_BRIGHTNESS;
+use crate::service::Connection;
 use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette, semibold};
 use crate::widgets::{ChipTone, card, chip, section_label};
@@ -29,13 +30,13 @@ const COPY_BUTTON_WIDTH: f32 = 120.0;
 /// Where the keyboard's connection is reported as unavailable in this phase.
 const NOT_CONNECTED: &str = "Not connected (design preview)";
 const BATTERY_REASON: &str = "This keyboard does not expose its battery level on Linux.";
-const BACKEND: &str = "OpenRGB server: not started (design preview)";
-const TRANSPORT_UNKNOWN: &str = "Known once a keyboard is connected";
+const BACKEND: &str = "OpenRGB, started on demand";
+const TRANSPORT_UNKNOWN: &str = "Not reported yet";
 const SPEED_HINT: &str = "Bounds still need hardware testing.";
 
 /// Draw the screen. Returns whether the page scrolls, which only happens in a
 /// window smaller than the layout is designed for.
-pub fn show(ui: &mut Ui, device: &DeviceDef) -> Outcome {
+pub fn show(ui: &mut Ui, device: &DeviceDef, connection: &Connection) -> Outcome {
     let output = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -49,20 +50,13 @@ pub fn show(ui: &mut Ui, device: &DeviceDef) -> Outcome {
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.set_width(width);
-                        content(ui, device);
+                        content(ui, device, connection);
                     },
                 );
             });
         });
     Outcome {
-        overflows: {
-            eprintln!(
-                "PROBE {} {}",
-                output.content_size.y,
-                output.inner_rect.height()
-            );
-            output.content_size.y > output.inner_rect.height() + 0.5
-        },
+        overflows: output.content_size.y > output.inner_rect.height() + 0.5,
         apply: false,
     }
 }
@@ -124,7 +118,7 @@ pub fn details_text(device: &DeviceDef) -> String {
     lines.join("\n")
 }
 
-fn content(ui: &mut Ui, device: &DeviceDef) {
+fn content(ui: &mut Ui, device: &DeviceDef, connection: &Connection) {
     let p = palette(ui.ctx());
     ui.add_space(super::TITLE_TOP);
     egui::Sides::new().shrink_left().truncate().show(
@@ -148,7 +142,7 @@ fn content(ui: &mut Ui, device: &DeviceDef) {
             ui.spacing_mut().item_spacing.x = gap;
             column(ui, left, |ui| keyboard_card(ui, device));
             column(ui, available - gap - left, |ui| {
-                connection_card(ui);
+                connection_card(ui, connection);
                 ui.add_space(gap);
                 safety_card(ui);
             });
@@ -156,7 +150,7 @@ fn content(ui: &mut Ui, device: &DeviceDef) {
     } else {
         keyboard_card(ui, device);
         ui.add_space(gap);
-        connection_card(ui);
+        connection_card(ui, connection);
         ui.add_space(gap);
         safety_card(ui);
     }
@@ -277,7 +271,7 @@ fn keyboard_card(ui: &mut Ui, device: &DeviceDef) {
     });
 }
 
-fn connection_card(ui: &mut Ui) {
+fn connection_card(ui: &mut Ui, connection: &Connection) {
     let p = palette(ui.ctx());
     card(ui, |ui| {
         section_label(ui, "Connection");
@@ -285,11 +279,29 @@ fn connection_card(ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = space::XS;
 
         row(ui, "Status", |ui| {
+            let (label, tone, detail) = match connection {
+                Connection::Connecting => ("Checking", ChipTone::Neutral, "Asking sidewinderd."),
+                Connection::Offline(_) => (
+                    "Service not running",
+                    ChipTone::Notice,
+                    "Start sidewinderd to connect.",
+                ),
+                Connection::Online(_) if connection.keyboard_found() => (
+                    "Connected",
+                    ChipTone::Neutral,
+                    "sidewinderd is running and sees the keyboard.",
+                ),
+                Connection::Online(_) => (
+                    "Keyboard not found",
+                    ChipTone::Notice,
+                    "sidewinderd is running; no keyboard on USB.",
+                ),
+            };
             line(ui, |ui| {
-                chip(ui, "Not connected", ChipTone::Notice);
+                chip(ui, label, tone);
             });
             ui.label(
-                RichText::new("Design preview: no keyboard is connected")
+                RichText::new(detail)
                     .size(size::CAPTION)
                     .color(color(p.text_muted)),
             );

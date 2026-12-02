@@ -52,22 +52,37 @@ fn shows_the_hardware_facts_from_the_definition() {
 }
 
 #[test]
-fn says_plainly_that_nothing_is_connected() {
+fn says_plainly_when_the_keyboard_service_is_not_running() {
     let h = open(Vec2::new(1280.0, 800.0));
-    assert!(h.query_by_label("Not connected").is_some());
-    assert!(
-        h.query_by_label("Design preview: no keyboard is connected")
-            .is_some()
-    );
+    // The top bar and the Connection card both say it.
+    assert_eq!(h.query_all_by_label("Service not running").count(), 2);
+    assert!(h.query_by_label("Start sidewinderd to connect.").is_some());
     assert!(h.query_by_label("Not reported").is_some());
     assert!(
         h.query_by_label("This keyboard does not expose its battery level on Linux.")
             .is_some()
     );
+    assert!(h.query_by_label("OpenRGB, started on demand").is_some());
+}
+
+#[test]
+fn reports_the_keyboard_the_service_sees_and_the_one_it_does_not() {
+    let daemon = common::TestDaemon::start();
+    let mut h = common::harness_online(&daemon);
+    h.state_mut().open(Screen::Device);
+    h.run();
+    assert_eq!(h.query_all_by_label("Connected").count(), 2);
     assert!(
-        h.query_by_label("OpenRGB server: not started (design preview)")
+        h.query_by_label("sidewinderd is running and sees the keyboard.")
             .is_some()
     );
+
+    daemon.backend.set_connected(false);
+    let mut h = common::harness_online(&daemon);
+    h.state_mut().open(Screen::Device);
+    h.run();
+    assert_eq!(h.query_all_by_label("Keyboard not found").count(), 2);
+    assert_eq!(h.query_all_by_label("Connected").count(), 0);
 }
 
 #[test]

@@ -9,10 +9,12 @@ use egui::{
     RichText, Ui,
 };
 use sidewinder_core::{DeviceDef, Rgb, Transport};
+use sidewinder_ipc::{OverridesWire, SettingsWire, StatusWire};
 
 use crate::model::{Document, Settings};
 use crate::screens::profiles::ProfilesState;
 use crate::screens::{device, lightbar, lighting, matrix, profiles};
+use crate::service::{Connection, Event, STATUS_EVERY, Service};
 use crate::theme::tokens::{size, space};
 use crate::theme::{
     self, AccentChoice, Appearance, ManualMode, Palette, ThemeInput, ThemeSource, color, omarchy,
@@ -95,12 +97,29 @@ pub struct App {
     profiles: ProfilesState,
     applied_at: Option<f64>,
     overflows: bool,
+    service: Service,
+    connection: Connection,
+    /// What was sent and not yet answered.
+    in_flight: Option<Document>,
+    /// Why the last apply failed.
+    apply_error: Option<String>,
+    status_pending: bool,
+    next_status: f64,
+    /// Whether the keyboard's current settings have been read once.
+    adopted: bool,
 }
 
 impl App {
-    /// Create the app and set up fonts and theme.
+    /// Create the app, connected to the daemon at the usual socket, and set up
+    /// fonts and theme.
     #[must_use]
     pub fn new(ctx: &Context) -> Self {
+        Self::with_socket(ctx, sidewinder_ipc::socket_path())
+    }
+
+    /// Create the app, connected to the daemon at `socket`.
+    #[must_use]
+    pub fn with_socket(ctx: &Context, socket: std::path::PathBuf) -> Self {
         theme::install_fonts(ctx);
         let device = sidewinder_devices::builtin()
             .first()
@@ -123,6 +142,13 @@ impl App {
             profiles: ProfilesState::default(),
             applied_at: None,
             overflows: false,
+            service: Service::start(ctx, socket),
+            connection: Connection::Connecting,
+            in_flight: None,
+            apply_error: None,
+            status_pending: false,
+            next_status: 0.0,
+            adopted: false,
         }
     }
 
@@ -133,8 +159,9 @@ impl App {
         ctx: &Context,
         appearance: Appearance,
         omarchy: Option<ThemeInput>,
+        socket: std::path::PathBuf,
     ) -> Self {
-        let mut app = Self::new(ctx);
+        let mut app = Self::with_socket(ctx, socket);
         app.appearance = appearance;
         app.omarchy = omarchy;
         app.omarchy_name = omarchy.map(|_| "Test theme".to_owned());
@@ -171,6 +198,24 @@ impl App {
         &mut self.draft.lighting
     }
 
+    /// Whether a request to the daemon is waiting for its answer.
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        self.in_flight.is_some() || self.status_pending
+    }
+
+    /// What the app knows about the daemon.
+    #[must_use]
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    /// Why the last apply failed, if it did.
+    #[must_use]
+    pub fn apply_error(&self) -> Option<&str> {
+        self.apply_error.as_deref()
+    }
+
     /// Whether the current screen is taller than the window and scrolls.
     #[must_use]
     pub fn overflows(&self) -> bool {
@@ -198,9 +243,73 @@ impl App {
         }
     }
 
-    fn apply_lighting(&mut self, ctx: &Context) {
-        self.applied = self.draft.clone();
-        self.applied_at = Some(ctx.input(|input| input.time));
+    /// Send the draft to the keyboard. The answer arrives later; until then the
+    /// draft stays "not applied".
+    fn apply_lighting(&mut self) {
+        if self.in_flight.is_some() {
+            return;
+        }
+        self.service.apply(
+            SettingsWire::from_settings(&self.draft.lighting),
+            OverridesWire::from_overrides(&self.draft.overrides()),
+        );
+        self.in_flight = Some(self.draft.clone());
+        self.apply_error = None;
+    }
+
+    /// Take in what the daemon answered and ask for its status now and then.
+    fn poll_service(&mut self, ctx: &Context) {
+        let now = ctx.input(|input| input.time);
+        for event in self.service.poll() {
+            match event {
+                Event::Status(Ok(status)) => {
+                    self.status_pending = false;
+                    self.adopt(&status);
+                    self.connection = Connection::Online(Box::new(status));
+                }
+                Event::Status(Err(why)) => {
+                    self.status_pending = false;
+                    self.connection = Connection::Offline(why);
+                }
+                Event::Applied(Ok(_)) => {
+                    if let Some(sent) = self.in_flight.take() {
+                        self.applied = sent;
+                        self.applied_at = Some(now);
+                    }
+                    self.apply_error = None;
+                }
+                Event::Applied(Err(why)) => {
+                    self.in_flight = None;
+                    if why.starts_with("Can't reach") {
+                        self.connection = Connection::Offline(why.clone());
+                    }
+                    self.apply_error = Some(why);
+                }
+            }
+        }
+        if !self.status_pending && now >= self.next_status {
+            self.service.status();
+            self.status_pending = true;
+            self.next_status = now + STATUS_EVERY.as_secs_f64();
+        }
+        ctx.request_repaint_after(STATUS_EVERY);
+    }
+
+    /// The first time the daemon reports what the keyboard shows, start from it,
+    /// unless the user has already changed something.
+    fn adopt(&mut self, status: &StatusWire) {
+        if std::mem::replace(&mut self.adopted, true) || self.pending() || self.in_flight.is_some()
+        {
+            return;
+        }
+        if let Some(settings) = status
+            .last_applied
+            .as_ref()
+            .and_then(|wire| wire.into_settings().ok())
+        {
+            self.draft.lighting = settings.clone();
+            self.applied.lighting = settings;
+        }
     }
 
     fn pending(&self) -> bool {
@@ -327,9 +436,20 @@ impl App {
                     chip(ui, transport, ChipTone::Neutral);
                 }
             },
-            |ui| {
-                chip(ui, "Design preview", ChipTone::Notice)
-                    .on_hover_text("Nothing you do here is sent to the keyboard yet.");
+            |ui| match &self.connection {
+                Connection::Connecting => {}
+                Connection::Offline(why) => {
+                    chip(ui, "Service not running", ChipTone::Notice).on_hover_text(format!(
+                        "Nothing can reach the keyboard until sidewinderd runs.\nStart it with: systemctl --user start sidewinderd\n({why})"
+                    ));
+                }
+                Connection::Online(_) if self.connection.keyboard_found() => {
+                    chip(ui, "Connected", ChipTone::Neutral);
+                }
+                Connection::Online(_) => {
+                    chip(ui, "Keyboard not found", ChipTone::Notice)
+                        .on_hover_text("sidewinderd is running, but the keyboard is not on the USB bus.");
+                }
             },
         );
     }
@@ -343,17 +463,23 @@ impl App {
         if flashing {
             ui.ctx().request_repaint_after(APPLIED_FLASH);
         }
-        let (text, ink) = if self.pending() {
-            ("Changes not applied yet", p.warning)
+        let applying = self.in_flight.is_some();
+        let (text, ink) = if applying {
+            ("Applying\u{2026}".to_owned(), p.text_muted)
+        } else if let Some(why) = &self.apply_error {
+            (format!("Not applied: {why}"), p.error)
+        } else if self.pending() {
+            ("Changes not applied yet".to_owned(), p.warning)
         } else if flashing {
-            ("Applied (design preview: nothing was sent)", p.success)
+            ("Applied to the keyboard".to_owned(), p.success)
         } else {
-            ("Matches the last applied settings", p.text_muted)
+            ("Matches the last applied settings".to_owned(), p.text_muted)
         };
         egui::Sides::new().shrink_left().truncate().show(
             ui,
             |ui| {
-                ui.label(RichText::new(text).size(size::BODY).color(color(ink)));
+                ui.label(RichText::new(&text).size(size::BODY).color(color(ink)))
+                    .on_hover_text(&text);
             },
             |ui| {
                 let hint = format!(
@@ -361,11 +487,11 @@ impl App {
                     self.draft.lighting.effect.effect().name(),
                     shortcut_hint(ui.ctx(), &APPLY)
                 );
-                if primary_button(ui, "Apply to keyboard")
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    self.apply_lighting(ui.ctx());
+                let apply = ui
+                    .add_enabled_ui(!applying, |ui| primary_button(ui, "Apply to keyboard"))
+                    .inner;
+                if apply.on_hover_text(hint).clicked() {
+                    self.apply_lighting();
                 }
                 let revert = ui.add_enabled(self.pending(), Button::new("Revert"));
                 if revert.on_disabled_hover_text("Nothing to revert").clicked() {
@@ -387,9 +513,10 @@ impl eframe::App for App {
         }
         self.was_focused = focused;
         self.refresh_theme(&ctx);
+        self.poll_service(&ctx);
 
         if ctx.input_mut(|input| input.consume_shortcut(&APPLY)) {
-            self.apply_lighting(&ctx);
+            self.apply_lighting();
         }
 
         let p = self.palette;
@@ -438,11 +565,11 @@ impl eframe::App for App {
                         &self.applied,
                         self.device,
                     ),
-                    Screen::Device => device::show(ui, self.device),
+                    Screen::Device => device::show(ui, self.device, &self.connection),
                 };
                 self.overflows = outcome.overflows;
                 if outcome.apply {
-                    self.apply_lighting(ui.ctx());
+                    self.apply_lighting();
                 }
             });
     }

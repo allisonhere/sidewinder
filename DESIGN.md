@@ -191,7 +191,27 @@ code:
   (`check`, `sanitize`). The UI refuses a black colour where it is typed;
   profiles run through `sanitize` when stored.
 
+## The keyboard service
+
+The window never talks to the keyboard. It asks `sidewinderd` over a socket,
+on a worker thread, so a slow keyboard never freezes the window.
+
+- **Top bar.** One chip says what the app knows: "Connected", "Keyboard not
+  found" (the service runs, the keyboard is not on USB) or "Service not
+  running" (hover for the command). Nothing shows while the first answer is
+  pending. The Device screen repeats it in words.
+- **Apply.** The button is disabled while an apply is in flight; the bar says
+  "Applying\u2026", then "Applied to the keyboard", or "Not applied:" followed by
+  the service's own sentence in the error colour. The draft keeps its changes
+  after a failure, and Apply can be tried again.
+- **Start state.** The first time the service reports what the keyboard shows
+  (for example after `sidewinderctl apply ...`), the window starts from it,
+  unless you have already changed something. Painted keys and underglow are not
+  known to the service's status, so they start empty.
+- **Polling.** The window asks for status every 3 seconds, which is also what
+  wakes an otherwise idle window.
+
 ## Not built yet
 
-The daemon and anything that talks to hardware; live follow of an Omarchy theme switch while the window stays focused;
+Profiles saved through the service (the Profiles screen still keeps its own list); live follow of an Omarchy theme switch while the window stays focused;
 persistence of profiles and appearance settings; icons.

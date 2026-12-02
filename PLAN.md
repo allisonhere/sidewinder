@@ -242,7 +242,7 @@ Each phase ends with something you can see. Hardware lighting commands are sent
 | 2 | **Design spec + egui mock screens** (static data, fake device) | **Built, awaiting your critique.** Shell and all five screens on mock data, `DESIGN.md`, ~118 tests, review renders. | No |
 | 3 | Engine: port the 8 working effects, safety clamp, shared preview | **Done.** `sidewinder-engine`: 8 effects with typed parameter specs, `compose()` with per-LED overrides, safety rules; the UI preview and inspector now run on it, animated. | No |
 | 4 | Backend (OpenRGB SDK) + `sidewinderd` + socket + `sidewinderctl` + profile store | **4a done, not yet run on the keyboard:** `sidewinder-ipc`, `sidewinder-backend` (OpenRGB CLI for firmware effects, SDK for frames, recording and dry-run backends), `sidewinder-profiles` (versioned store, legacy import), `sidewinderd`, `sidewinderctl`; all tested against fakes. **4b open:** supervise `openrgb --server`, re-detect after USB re-enumeration or resume, first run on the real keyboard. | Only on your ask |
-| 5 | UI wired to daemon; parity checklist; Omarchy menu + Noctalia switch to `sidewinderctl` | Daily-driver candidate | Only on your ask |
+| 5 | UI wired to daemon; parity checklist; Omarchy menu + Noctalia switch to `sidewinderctl` | **5a done:** Apply goes through `sidewinderd` (status chip, errors, retry, start from the keyboard's state), `scripts/install.sh` and `packaging/sidewinderd.service`. **5b open:** Profiles screen on the service's profiles, Omarchy menu and Noctalia scripts, retire the Node app. | Only on your ask |
 | 6 | `razer-hid` direct backend, effect by effect, each verified by you on the keyboard | OpenRGB becomes optional | Yes, each step agreed |
 | 7 | OLED integration (section 7) | OLED tab | Yes |
 | 8 | Second device / extra effects (proves extensibility) | A second data file works | Needs the hardware |
@@ -311,10 +311,9 @@ First run on the keyboard (`sidewinderctl apply static --colour 00aaff --brightn
 1. Frames (`direct`, painted keys, underglow, the vertical rainbow) reach the
    board while it is in a firmware mode. **Verified for one `direct` frame:** the
    server started on demand, saw the keyboard, and the board turned orange (you
-   called it a light orange). Painted keys, underglow and the streamed rainbow
-   are not tried yet. The Node rainbow worked this way, but
-   it is the first thing to try; if the board needs Direct mode set first, the
-   backend gets one extra command.
+   called it a light orange). The streamed vertical rainbow also ran from `sidewinderd`
+   (about 0.4% CPU) and you confirmed it showed. Painted keys and underglow are
+   not tried yet.
 2. ~~The SDK parsing of a real controller reply~~ Verified: `status` found the keyboard through the live OpenRGB server.
 3. Wave direction is not sent (the Node server never did).
 

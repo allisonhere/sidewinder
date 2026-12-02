@@ -3051,9 +3051,14 @@ dependencies = [
  "egui",
  "egui_kittest",
  "serde",
+ "sidewinder-backend",
  "sidewinder-core",
  "sidewinder-devices",
  "sidewinder-engine",
+ "sidewinder-ipc",
+ "sidewinder-profiles",
+ "sidewinderd",
+ "tempfile",
  "toml",
 ]
 

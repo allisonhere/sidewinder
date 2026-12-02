@@ -1,0 +1,14 @@
+[Unit]
+Description=Sidewinder keyboard lighting daemon
+Documentation=file://%h/Projects/sidewinder/PLAN.md
+
+[Service]
+Type=simple
+# Nothing is sent to the keyboard when this starts. OpenRGB is started only
+# when a software effect needs it, and stops with this service.
+ExecStart=%h/.local/bin/sidewinderd --openrgb %h/Projects/OpenRGB/build/openrgb
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
