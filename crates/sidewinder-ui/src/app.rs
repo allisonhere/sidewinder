@@ -28,9 +28,10 @@ const NAV_COMPACT_WIDTH: f32 = 148.0;
 /// Window width below which the navigation rail uses its compact width.
 const NAV_COMPACT_BELOW: f32 = 860.0;
 const APPLY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, egui::Key::Enter);
-/// The logo's side in the navigation rail, in points.
-const LOGO_SIZE: f32 = 112.0;
-const LOGO_PNG: &[u8] = include_bytes!("../../../packaging/icons/256x256/sidewinder.png");
+/// The vertical band of the logo icon that holds the artwork, as fractions of
+/// its height; the rest is transparent padding.
+const LOGO_BAND: (f32, f32) = (0.155, 0.845);
+const LOGO_PNG: &[u8] = include_bytes!("../../../packaging/icons/512x512/sidewinder.png");
 const ACCENT_PRESETS: [Rgb; 6] = [
     Rgb::new(0x00, 0xaa, 0xff),
     Rgb::new(0x00, 0xd5, 0xff),
@@ -518,16 +519,18 @@ impl App {
             // Keeps the logo where it sat above the gear's old row.
             ui.allocate_space(egui::vec2(0.0, 36.0));
             ui.add_space(space::SM);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), LOGO_SIZE),
-                Layout::top_down(Align::Center),
-                |ui| {
-                    ui.add(
-                        egui::Image::new(&self.logo)
-                            .fit_to_exact_size(egui::Vec2::splat(LOGO_SIZE))
-                            .alt_text("Sidewinder logo"),
-                    );
-                },
+            // The icon is the wide logo centered in a square; show only the
+            // band it occupies, across the whole rail.
+            let width = ui.available_width();
+            ui.add(
+                egui::Image::new(&self.logo)
+                    .uv(egui::Rect::from_min_max(
+                        egui::pos2(0.0, LOGO_BAND.0),
+                        egui::pos2(1.0, LOGO_BAND.1),
+                    ))
+                    .fit_to_exact_size(egui::vec2(width, width * (LOGO_BAND.1 - LOGO_BAND.0)))
+                    .maintain_aspect_ratio(false)
+                    .alt_text("Sidewinder logo"),
             );
         });
     }
