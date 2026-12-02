@@ -67,6 +67,12 @@ they start.
   Qt 6 and OpenRGB's usual build dependencies):
 
   ```sh
+  scripts/install.sh --openrgb     # clones and builds it to ~/Projects/OpenRGB, then installs Sidewinder
+  ```
+
+  or by hand:
+
+  ```sh
   git clone https://github.com/allisonhere/OpenRGB-sidewinder ~/Projects/OpenRGB
   cd ~/Projects/OpenRGB && mkdir -p build && cd build && qmake6 ../OpenRGB.pro && make -j"$(nproc)"
   ```
