@@ -3,4 +3,11 @@
 set -euo pipefail
 # The keyboard service sends nothing to the keyboard when it starts.
 systemctl --user start sidewinderd.service 2>/dev/null || true
-exec omarchy-launch-or-focus sidewinder "uwsm-app -- sidewinder-ui"
+
+# Match the window class exactly. omarchy-launch-or-focus also matches titles,
+# so a terminal in a folder called "sidewinder" would be focused instead.
+address=$(hyprctl clients -j | jq -r '.[] | select(.class == "sidewinder") | .address' | head -n1)
+if [[ -n $address ]]; then
+  exec hyprctl dispatch focuswindow "address:$address"
+fi
+exec setsid uwsm-app -- sidewinder-ui
