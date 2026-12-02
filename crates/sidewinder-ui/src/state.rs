@@ -27,6 +27,8 @@ pub struct Remembered {
     pub animate: bool,
     /// The lighting being edited, applied or not.
     pub draft: Document,
+    /// Whether the window looks for a new release by itself.
+    pub check_updates: bool,
 }
 
 /// The file as written.
@@ -36,6 +38,12 @@ struct File {
     appearance: AppearanceFile,
     animate: bool,
     draft: DraftFile,
+    #[serde(default = "yes")]
+    check_updates: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize)]
@@ -87,6 +95,7 @@ impl Remembered {
                 settings: SettingsWire::from_settings(&self.draft.lighting),
                 overrides: OverridesWire::from_overrides(&self.draft.overrides()),
             },
+            check_updates: self.check_updates,
         };
         let mut text = serde_json::to_string_pretty(&file).unwrap_or_default();
         text.push('\n');
@@ -136,6 +145,7 @@ impl Remembered {
             custom_accent: file.appearance.custom_accent,
             animate: file.animate,
             draft: Document::from_parts(settings, overrides),
+            check_updates: file.check_updates,
         })
     }
 }
@@ -238,6 +248,7 @@ mod tests {
             custom_accent: Rgb::new(0x80, 0, 0xff),
             animate: false,
             draft,
+            check_updates: false,
         }
     }
 
@@ -245,6 +256,16 @@ mod tests {
     fn a_state_survives_the_round_trip_through_text() {
         let state = sample();
         assert_eq!(Remembered::from_json(&state.to_json()).unwrap(), state);
+    }
+
+    #[test]
+    fn a_file_from_before_update_checks_still_loads_with_them_on() {
+        let mut state = sample();
+        state.check_updates = true;
+        let mut json: serde_json::Value = serde_json::from_str(&state.to_json()).unwrap();
+        json.as_object_mut().unwrap().remove("check_updates");
+        let loaded = Remembered::from_json(&json.to_string()).unwrap();
+        assert!(loaded.check_updates);
     }
 
     #[test]

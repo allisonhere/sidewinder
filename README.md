@@ -6,11 +6,12 @@ Native lighting control for Razer keyboards on Linux. A Rust daemon owns the
 keyboard, a small egui window and a command-line tool talk to it, and the
 effects are written once and shared by all three.
 
-> **Status: early.** One keyboard so far, the Razer BlackWidow V4 Pro 75%
-> (USB `1532:02B3` wired, `02B4` wireless). Firmware effects, per-key colours,
-> underglow and the streamed vertical rainbow have run on real hardware. The OLED
-> display, a direct USB driver and further keyboard models are planned; see
-> [PLAN.md](PLAN.md).
+> **Status: early.** Two keyboards. The Razer BlackWidow V4 Pro 75% (USB
+> `1532:02B3` wired, `02B4` wireless) has run firmware effects, per-key colours,
+> underglow and the streamed vertical rainbow on real hardware. The Razer Huntsman
+> Elite (`1532:0226`) has run the streamed vertical rainbow; its other effects and
+> its edge lighting are not confirmed or not supported yet. The OLED display, a
+> direct USB driver and further keyboard models are planned; see [PLAN.md](PLAN.md).
 
 ## What it does
 
@@ -46,19 +47,20 @@ daemon, not only in the window:
 | `sidewinder-ipc` | JSON wire format and the daemon's socket protocol |
 | `sidewinder-backend` | How commands reach the keyboard (OpenRGB today) |
 | `sidewinder-profiles` | Profile storage |
+| `sidewinder-update` | Release check, download and install |
 | `sidewinderd` | The daemon: apply, stream, recover, profiles |
 | `sidewinderctl` | Command-line client |
 | `sidewinder-ui` | The window |
 
 Adding a keyboard of a known family means adding a definition file and listing it
 in `sidewinder-devices`; adding an effect means adding one Rust type, and the
-window builds its controls from the effect's parameter list. Today the daemon and
-the window both use the first built-in definition, so a second keyboard also needs
-device selection by the connected USB id (planned, see [PLAN.md](PLAN.md)).
+window builds its controls from the effect's parameter list. The daemon and the
+window pick the definition of the keyboard that is plugged in, by USB id, when
+they start.
 
 ## Requirements
 
-- Linux, Rust 1.95 or newer.
+- Linux. Rust 1.95 or newer only to build from source.
 - [OpenRGB](https://openrgb.org) built with support for your keyboard. The
   BlackWidow V4 Pro 75% needed a patched build; the backend is a thin layer, and
   a direct USB driver is planned to remove this dependency.
@@ -66,15 +68,47 @@ device selection by the connected USB id (planned, see [PLAN.md](PLAN.md)).
 
 ## Install
 
+Pick one. Each updates differently.
+
+**Arch / Omarchy package (AUR).** Updated by your package manager (`yay -Syu`).
+The PKGBUILDs are in [`packaging/arch/`](packaging/arch/README.md): `sidewinder`
+builds the latest release, `sidewinder-git` builds `main`. They depend on the
+`openrgb` package.
+
+**Release download.** Needs no Rust. Download `sidewinder-vX.Y.Z-x86_64-linux.tar.gz`
+from the [releases page](https://github.com/allisonhere/sidewinder/releases),
+unpack it and run `scripts/install.sh`. Releases after that update from the
+window (an "Update" chip appears; install it from the Device screen) or with
+`sidewinderctl update`.
+
+**From source.** Needs Rust 1.95 or newer:
+
 ```sh
 scripts/install.sh            # build, install to ~/.local/bin, add the systemd user unit
 scripts/install.sh --enable   # also start sidewinderd now and at login
 ```
 
-The daemon looks for OpenRGB at `~/Projects/OpenRGB/build/openrgb`; change the
-path in `packaging/sidewinderd.service` (or pass `--openrgb`). Installing also
-adds a launcher, a desktop entry with the Sidewinder icon (from
+Update with `git pull` and `scripts/install.sh` again.
+
+The installer restarts a running `sidewinderd` so it picks up the new program.
+That stops a streamed effect, such as Vertical rainbow; the keyboard keeps its
+last frame.
+
+The daemon runs OpenRGB from `~/Projects/OpenRGB/build/openrgb` if that file
+exists, else `openrgb` from your `PATH` (or pass `--openrgb PATH`). Installing
+also adds a launcher, a desktop entry with the Sidewinder icon (from
 `packaging/icons/`) and, if you use Omarchy, rows in its menu.
+
+### Updates
+
+The window checks GitHub once a day for a newer release and shows an "Update"
+chip. You can turn that off, or check now, in the appearance menu (the gear). Nothing is installed until you
+press **Install update**, and an update is only installed over a copy that
+`scripts/install.sh` put in `~/.local/bin`: package installs and source builds
+only get a notice. Downloads are checked against the release's `SHA256SUMS`.
+
+Publishing a release: set the same version in `Cargo.toml` and push the tag
+`vX.Y.Z`; `.github/workflows/release.yml` builds and attaches the files.
 
 ## Use
 

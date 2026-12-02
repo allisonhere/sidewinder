@@ -21,6 +21,7 @@ use crate::theme::{
     self, AccentChoice, Appearance, ManualMode, Palette, ThemeInput, ThemeSource, color, omarchy,
     semibold,
 };
+use crate::updates::Updates;
 use crate::widgets::{ChipTone, chip, nav_item, primary_button, settings_button, shortcut_hint};
 
 const NAV_WIDTH: f32 = 208.0;
@@ -120,6 +121,7 @@ pub struct App {
     storage: Storage,
     /// What was last read from or written to the state file.
     saved: Option<Remembered>,
+    updates: Updates,
     /// When the state first differed from `saved`, for the save delay.
     dirty_since: Option<f64>,
     /// The Omarchy theme directory being watched.
@@ -188,6 +190,7 @@ impl App {
             adopted: false,
             storage: Storage::none(),
             saved: None,
+            updates: Updates::off(),
             dirty_since: None,
             theme_stamp: omarchy::current_theme_dir().and_then(|d| omarchy::generation_of(&d)),
             theme_dir: omarchy::current_theme_dir(),
@@ -226,6 +229,7 @@ impl App {
             self.custom_accent = state.custom_accent;
             crate::preview::set_animation(ctx, state.animate);
             self.draft = state.draft;
+            self.updates.automatic = state.check_updates;
             self.refresh_theme(ctx);
         }
         self.storage = storage;
@@ -250,6 +254,7 @@ impl App {
             custom_accent: self.custom_accent,
             animate: crate::preview::animation_enabled(ctx),
             draft: self.draft.clone(),
+            check_updates: self.updates.automatic,
         }
     }
 
@@ -605,6 +610,30 @@ impl App {
                 {
                     crate::preview::set_animation(ui.ctx(), animate);
                 }
+                ui.add_space(space::MD);
+                ui.label(
+                    RichText::new("Updates")
+                        .font(semibold(size::BODY))
+                        .color(color(p.text)),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "Version {}. {}",
+                        crate::updates::current_version(),
+                        self.updates.status.summary()
+                    ))
+                    .size(size::CAPTION)
+                    .color(color(p.text_muted)),
+                );
+                ui.checkbox(&mut self.updates.automatic, "Check once a day")
+                    .on_hover_text("Contacts github.com. Nothing is sent to the keyboard.");
+                let now = ui.input(|input| input.time);
+                if ui
+                    .add_enabled(!self.updates.busy(), egui::Button::new("Check now"))
+                    .clicked()
+                {
+                    self.updates.check_now(now);
+                }
             });
     }
 
@@ -615,6 +644,7 @@ impl App {
             Transport::Wireless => "Wireless",
         });
         let mut gear = None;
+        let mut open_updates = false;
         egui::Sides::new().shrink_left().truncate().show(
             ui,
             |ui| {
@@ -631,6 +661,15 @@ impl App {
             |ui| {
                 // Right to left: the gear is the rightmost, the status beside it.
                 gear = Some(settings_button(ui, "Appearance"));
+                if let Some(release) = self.updates.news() {
+                    let label = format!("Update {}", release.version);
+                    let chip = chip(ui, &label, ChipTone::Notice);
+                    let click = ui.interact(chip.rect, chip.id.with("open"), egui::Sense::click());
+                    open_updates |= click
+                        .on_hover_text("A new version is ready. Open the Device screen.")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked();
+                }
                 match &self.connection {
                     Connection::Connecting => {}
                     Connection::Offline(why) => {
@@ -649,6 +688,9 @@ impl App {
                 }
             },
         );
+        if open_updates {
+            self.screen = Screen::Device;
+        }
         if let Some(gear) = gear {
             self.appearance_menu(&gear);
         }
@@ -716,6 +758,7 @@ impl eframe::App for App {
         self.watch_theme(&ctx, now);
         self.refresh_theme(&ctx);
         self.poll_service(&ctx);
+        self.updates.poll(now);
         self.remember(&ctx, now);
 
         if ctx.input_mut(|input| input.consume_shortcut(&APPLY)) {
@@ -769,7 +812,9 @@ impl eframe::App for App {
                         self.device,
                         &self.connection,
                     ),
-                    Screen::Device => device::show(ui, self.device, &self.connection),
+                    Screen::Device => {
+                        device::show(ui, self.device, &self.connection, &mut self.updates)
+                    }
                 };
                 self.overflows = outcome.overflows;
                 if outcome.apply {

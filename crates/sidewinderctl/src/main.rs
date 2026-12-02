@@ -29,6 +29,13 @@ enum Command {
     Status,
     /// List the saved profiles. Sends nothing to the keyboard.
     Profiles,
+    /// Look for a new release and install it. Needs no daemon and sends nothing
+    /// to the keyboard; installing restarts sidewinderd.
+    Update {
+        /// Only say whether a new release exists.
+        #[arg(long)]
+        check: bool,
+    },
     /// Apply a saved profile, by id or name.
     ApplyProfile {
         /// Profile id or name.
@@ -71,6 +78,7 @@ fn main() -> ExitCode {
     let request = match args.command {
         Command::Status => Request::Status,
         Command::Profiles => Request::Profiles,
+        Command::Update { check } => return update(check),
         Command::ApplyProfile { profile } => Request::ApplyProfile { profile },
         Command::Apply {
             effect,
@@ -149,6 +157,57 @@ fn main() -> ExitCode {
 }
 
 /// Split `2,5=ff0000` into the place and its colour.
+/// `sidewinderctl update`: report, and unless `check_only`, install.
+fn update(check_only: bool) -> ExitCode {
+    use sidewinder_update::{CURRENT, InstallKind, Updater, install_kind};
+
+    let current = semver::Version::parse(CURRENT).expect("the crate version is semver");
+    let updater = Updater::github();
+    let release = match updater.check(&current) {
+        Ok(Some(release)) => release,
+        Ok(None) => {
+            println!("sidewinder {current} is up to date.");
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            eprintln!("sidewinderctl: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "sidewinder {} is available (you have {current}): {}",
+        release.version, release.page
+    );
+    if check_only {
+        return ExitCode::SUCCESS;
+    }
+    match install_kind() {
+        InstallKind::User => {}
+        InstallKind::Packaged => {
+            println!("This copy came from a package: update it with your package manager.");
+            return ExitCode::SUCCESS;
+        }
+        InstallKind::Source => {
+            println!("This copy was built from source: git pull, then scripts/install.sh.");
+            return ExitCode::SUCCESS;
+        }
+    }
+    println!("Downloading and installing...");
+    match updater.install(&release) {
+        Ok(()) => {
+            println!(
+                "Installed {}. Reopen the window to use it.",
+                release.version
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("sidewinderctl: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn split_paint(item: &str) -> Result<(String, sidewinder_core::Rgb), String> {
     let (place, hex) = item
         .split_once('=')

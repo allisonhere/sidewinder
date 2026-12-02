@@ -34,13 +34,18 @@ pub struct OpenRgbConfig {
 }
 
 impl Default for OpenRgbConfig {
-    /// `$HOME/Projects/OpenRGB/build/openrgb`, the SDK server on
-    /// `127.0.0.1:6742`, a 12 second command timeout and a 3 second I/O
-    /// timeout.
+    /// `$HOME/Projects/OpenRGB/build/openrgb` when that build exists, else
+    /// `openrgb` from `PATH`; the SDK server on `127.0.0.1:6742`, a 12 second
+    /// command timeout and a 3 second I/O timeout.
     fn default() -> Self {
         let home = std::env::var_os("HOME").map_or_else(PathBuf::new, PathBuf::from);
+        let local_build = home.join("Projects/OpenRGB/build/openrgb");
         Self {
-            binary: home.join("Projects/OpenRGB/build/openrgb"),
+            binary: if local_build.is_file() {
+                local_build
+            } else {
+                PathBuf::from("openrgb")
+            },
             sdk_host: "127.0.0.1".to_owned(),
             sdk_port: 6742,
             command_timeout: Duration::from_secs(12),

@@ -1,0 +1,56 @@
+# Maintainer: allisonhere
+pkgname=sidewinder-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Keyboard lighting control for Razer keyboards on Linux (UI, daemon and CLI), git main'
+arch=('x86_64')
+url='https://github.com/allisonhere/sidewinder'
+license=('GPL-2.0-or-later')
+depends=('openrgb' 'libxkbcommon' 'wayland' 'vulkan-icd-loader' 'libglvnd')
+makedepends=('cargo' 'git')
+provides=('sidewinder')
+conflicts=('sidewinder')
+source=("$pkgname::git+https://github.com/allisonhere/sidewinder.git")
+sha256sums=('SKIP')
+_srcdir="$pkgname"
+
+pkgver() {
+    cd "$srcdir/$_srcdir"
+    if desc=$(git describe --long --tags --match 'v*' 2>/dev/null); then
+        printf '%s' "$desc" | sed 's/^v//; s/\([^-]*-g\)/r\1/; s/-/./g'
+    else
+        printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+    fi
+}
+
+prepare() {
+    cd "$srcdir/$_srcdir"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$srcdir/$_srcdir"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --release --locked -p sidewinder-ui -p sidewinderd -p sidewinderctl
+}
+
+package() {
+    cd "$srcdir/$_srcdir"
+    for program in sidewinder-ui sidewinderd sidewinderctl; do
+        install -Dm755 "target/release/$program" "$pkgdir/usr/bin/$program"
+    done
+    install -Dm755 packaging/sidewinder "$pkgdir/usr/bin/sidewinder"
+    # The user unit points at /usr/bin instead of ~/.local/bin.
+    sed 's|%h/\.local/bin|/usr/bin|g' packaging/sidewinderd.service > sidewinderd.service
+    install -Dm644 sidewinderd.service "$pkgdir/usr/lib/systemd/user/sidewinderd.service"
+    install -Dm644 packaging/sidewinder.desktop "$pkgdir/usr/share/applications/sidewinder.desktop"
+    for size in 256x256 512x512; do
+        install -Dm644 "packaging/icons/$size/sidewinder.png" \
+            "$pkgdir/usr/share/icons/hicolor/$size/apps/sidewinder.png"
+    done
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    # packaging/menu-extension.py is not installed: it edits the user's Omarchy
+    # config, which a system package must not do.
+}

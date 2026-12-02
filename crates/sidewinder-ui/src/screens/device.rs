@@ -13,7 +13,9 @@ use crate::model::MIN_BRIGHTNESS;
 use crate::service::Connection;
 use crate::theme::tokens::{size, space};
 use crate::theme::{color, palette, semibold};
-use crate::widgets::{ChipTone, card, chip, section_label};
+use crate::updates::{Status, Updates, current_version};
+use crate::widgets::{ChipTone, card, chip, primary_button, section_label};
+use sidewinder_update::InstallKind;
 
 const CONTENT_MAX_WIDTH: f32 = 1240.0;
 /// From this content width the cards sit in two columns.
@@ -36,7 +38,12 @@ const SPEED_HINT: &str = "Bounds still need hardware testing.";
 
 /// Draw the screen. Returns whether the page scrolls, which only happens in a
 /// window smaller than the layout is designed for.
-pub fn show(ui: &mut Ui, device: &DeviceDef, connection: &Connection) -> Outcome {
+pub fn show(
+    ui: &mut Ui,
+    device: &DeviceDef,
+    connection: &Connection,
+    updates: &mut Updates,
+) -> Outcome {
     let output = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -50,7 +57,7 @@ pub fn show(ui: &mut Ui, device: &DeviceDef, connection: &Connection) -> Outcome
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.set_width(width);
-                        content(ui, device, connection);
+                        content(ui, device, connection, updates);
                     },
                 );
             });
@@ -118,7 +125,7 @@ pub fn details_text(device: &DeviceDef) -> String {
     lines.join("\n")
 }
 
-fn content(ui: &mut Ui, device: &DeviceDef, connection: &Connection) {
+fn content(ui: &mut Ui, device: &DeviceDef, connection: &Connection, updates: &mut Updates) {
     let p = palette(ui.ctx());
     ui.add_space(super::TITLE_TOP);
     egui::Sides::new().shrink_left().truncate().show(
@@ -140,7 +147,13 @@ fn content(ui: &mut Ui, device: &DeviceDef, connection: &Connection) {
         let left = ((available - gap) / 2.0).floor();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            column(ui, left, |ui| keyboard_card(ui, device));
+            column(ui, left, |ui| {
+                keyboard_card(ui, device);
+                if updates.needs_attention() {
+                    ui.add_space(gap);
+                    updates_card(ui, updates);
+                }
+            });
             column(ui, available - gap - left, |ui| {
                 connection_card(ui, connection);
                 ui.add_space(gap);
@@ -149,6 +162,10 @@ fn content(ui: &mut Ui, device: &DeviceDef, connection: &Connection) {
         });
     } else {
         keyboard_card(ui, device);
+        if updates.needs_attention() {
+            ui.add_space(gap);
+            updates_card(ui, updates);
+        }
         ui.add_space(gap);
         connection_card(ui, connection);
         ui.add_space(gap);
@@ -321,6 +338,66 @@ fn connection_card(ui: &mut Ui, connection: &Connection) {
             );
         });
         text_row(ui, "Backend", BACKEND);
+    });
+}
+
+/// The Updates card: shown only when there is a release to install or news
+/// about an install. Checking and the daily-check setting live in the
+/// appearance menu, so an idle page keeps its height.
+fn updates_card(ui: &mut Ui, updates: &mut Updates) {
+    let p = palette(ui.ctx());
+    card(ui, |ui| {
+        section_label(ui, "Updates");
+        ui.add_space(space::SM);
+        ui.spacing_mut().item_spacing.y = space::XS;
+
+        let ink = match updates.status {
+            Status::Failed(_) => p.error,
+            Status::Installing(_) => p.text_muted,
+            _ => p.text,
+        };
+        let text = updates.status.summary();
+        row(ui, "Status", |ui| {
+            text_pad(ui);
+            ui.add(egui::Label::new(RichText::new(text).size(size::BODY).color(color(ink))).wrap());
+            if let Some(release) = updates.news() {
+                ui.hyperlink_to("What changed", release.page.clone());
+            }
+            ui.label(
+                RichText::new(format!("You have {}.", current_version()))
+                    .size(size::CAPTION)
+                    .color(color(p.text_muted)),
+            );
+        });
+        if updates.busy() {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
+        if matches!(updates.status, Status::Available(_)) {
+            match updates.kind() {
+                InstallKind::User => {
+                    ui.add_space(space::SM);
+                    if primary_button(ui, "Install update").clicked() {
+                        updates.install();
+                    }
+                }
+                InstallKind::Packaged => {
+                    ui.label(
+                        RichText::new(
+                            "Installed from a package: update it with your package manager, for example yay -Syu.",
+                        )
+                        .size(size::CAPTION)
+                        .color(color(p.text_muted)),
+                    );
+                }
+                InstallKind::Source => {
+                    ui.label(
+                        RichText::new("Built from source: git pull, then scripts/install.sh.")
+                            .size(size::CAPTION)
+                            .color(color(p.text_muted)),
+                    );
+                }
+            }
+        }
     });
 }
 
