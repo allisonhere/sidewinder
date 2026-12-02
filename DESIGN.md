@@ -219,7 +219,23 @@ on a worker thread, so a slow keyboard never freezes the window.
 - **Polling.** The window asks for status every 3 seconds, which is also what
   wakes an otherwise idle window.
 
+## What the window remembers
+
+`~/.config/sidewinder/ui.json` holds the theme source and mode, the accent (and
+the custom accent colour), "Animate previews", and the draft you were editing,
+including painted keys and custom underglow. It is written about 0.4 seconds
+after a change, so a drag writes once, and is read at the next start.
+
+- The draft is not what the keyboard shows. When the service first reports the
+  keyboard's settings, a restored draft that matches them counts as applied; one
+  that differs stays "Changes not applied yet".
+- A value in the file passes the same safety rules as everything else: a
+  brightness below 35% or a black colour is made safe on reading.
+- A file that cannot be read is copied to `ui.json.corrupt` and ignored.
+- The window looks at the Omarchy theme every 1.5 seconds and switches when it
+  changes, focused or not.
+
 ## Not built yet
 
-Live follow of an Omarchy theme switch while the window stays focused;
-persistence of appearance settings; icons.
+Icons; the lit-key halo and the other open questions above; a second keyboard
+model; the OLED.

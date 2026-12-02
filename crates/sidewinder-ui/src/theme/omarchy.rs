@@ -49,15 +49,35 @@ pub fn current_theme_dir() -> Option<PathBuf> {
 /// unreadable; callers fall back to the built-in theme.
 #[must_use]
 pub fn load_current() -> Option<ThemeInput> {
-    let text = std::fs::read_to_string(current_theme_dir()?.join("colors.toml")).ok()?;
+    load_from(&current_theme_dir()?)
+}
+
+/// Load the theme in `dir`, a directory like [`current_theme_dir`].
+#[must_use]
+pub fn load_from(dir: &Path) -> Option<ThemeInput> {
+    let text = std::fs::read_to_string(dir.join("colors.toml")).ok()?;
     parse(&text).ok()
 }
 
 /// The active theme's display name, for example `Azure Glow`.
 #[must_use]
 pub fn current_theme_name() -> Option<String> {
-    let raw = std::fs::read_to_string(current_theme_dir()?.with_file_name("theme.name")).ok()?;
+    name_from(&current_theme_dir()?)
+}
+
+/// The display name of the theme in `dir`.
+#[must_use]
+pub fn name_from(dir: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(dir.with_file_name("theme.name")).ok()?;
     Some(title_case(raw.trim()))
+}
+
+/// What `theme.generation` holds: it changes whenever the theme is switched, so
+/// comparing it is a cheap way to notice a switch.
+#[must_use]
+pub fn generation_of(dir: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(dir.with_file_name("theme.generation")).ok()?;
+    Some(raw.trim().to_owned())
 }
 
 /// `azure-glow` -> `Azure Glow`, the way Omarchy prints theme names.

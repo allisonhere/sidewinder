@@ -15,6 +15,7 @@ use crate::model::{Document, Settings};
 use crate::screens::profiles::{Command, ProfilesState};
 use crate::screens::{device, lightbar, lighting, matrix, profiles};
 use crate::service::{Connection, Event, STATUS_EVERY, Service};
+use crate::state::{Remembered, Storage};
 use crate::theme::tokens::{size, space};
 use crate::theme::{
     self, AccentChoice, Appearance, ManualMode, Palette, ThemeInput, ThemeSource, color, omarchy,
@@ -37,6 +38,10 @@ const ACCENT_PRESETS: [Rgb; 6] = [
 ];
 /// How long "Applied" stays in the status line.
 const APPLIED_FLASH: Duration = Duration::from_secs(4);
+/// How long a change waits before it is written, so a drag writes once.
+const SAVE_DELAY: Duration = Duration::from_millis(400);
+/// How often the Omarchy theme is looked at for a switch.
+const THEME_CHECK: Duration = Duration::from_millis(1500);
 
 /// A screen of the app, in navigation order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +112,15 @@ pub struct App {
     next_status: f64,
     /// Whether the keyboard's current settings have been read once.
     adopted: bool,
+    storage: Storage,
+    /// What was last read from or written to the state file.
+    saved: Option<Remembered>,
+    /// When the state first differed from `saved`, for the save delay.
+    dirty_since: Option<f64>,
+    /// The Omarchy theme directory being watched.
+    theme_dir: Option<std::path::PathBuf>,
+    theme_stamp: Option<String>,
+    next_theme_check: f64,
 }
 
 impl App {
@@ -114,7 +128,9 @@ impl App {
     /// fonts and theme.
     #[must_use]
     pub fn new(ctx: &Context) -> Self {
-        Self::with_socket(ctx, sidewinder_ipc::socket_path())
+        let mut app = Self::with_socket(ctx, sidewinder_ipc::socket_path());
+        app.restore(ctx, Storage::default_location());
+        app
     }
 
     /// Create the app, connected to the daemon at `socket`.
@@ -149,6 +165,12 @@ impl App {
             status_pending: false,
             next_status: 0.0,
             adopted: false,
+            storage: Storage::none(),
+            saved: None,
+            dirty_since: None,
+            theme_stamp: omarchy::current_theme_dir().and_then(|d| omarchy::generation_of(&d)),
+            theme_dir: omarchy::current_theme_dir(),
+            next_theme_check: 0.0,
         }
     }
 
@@ -165,10 +187,87 @@ impl App {
         app.appearance = appearance;
         app.omarchy = omarchy;
         app.omarchy_name = omarchy.map(|_| "Test theme".to_owned());
+        // Tests must not read the theme of the machine they run on.
+        app.theme_dir = None;
+        app.theme_stamp = None;
         // Tests drive frames by hand; a still preview lets the UI settle.
         crate::preview::set_animation(ctx, false);
         app.refresh_theme(ctx);
         app
+    }
+
+    /// Remember the look and the draft in `storage` from now on, and start from
+    /// what it holds. A first run, or a file that cannot be read, keeps the
+    /// defaults.
+    pub fn restore(&mut self, ctx: &Context, storage: Storage) {
+        if let Some(state) = storage.load() {
+            self.appearance = state.appearance;
+            self.custom_accent = state.custom_accent;
+            crate::preview::set_animation(ctx, state.animate);
+            self.draft = state.draft;
+            self.refresh_theme(ctx);
+        }
+        self.storage = storage;
+        self.saved = Some(self.remembered(ctx));
+        self.dirty_since = None;
+    }
+
+    /// Follow the Omarchy theme in `dir` (a `current/theme` directory), starting
+    /// with what it holds now. For tests; the app follows the real one.
+    pub fn follow_theme_in(&mut self, ctx: &Context, dir: std::path::PathBuf) {
+        self.omarchy = omarchy::load_from(&dir);
+        self.omarchy_name = omarchy::name_from(&dir);
+        self.theme_stamp = omarchy::generation_of(&dir);
+        self.theme_dir = Some(dir);
+        self.refresh_theme(ctx);
+    }
+
+    /// The state the window remembers.
+    fn remembered(&self, ctx: &Context) -> Remembered {
+        Remembered {
+            appearance: self.appearance,
+            custom_accent: self.custom_accent,
+            animate: crate::preview::animation_enabled(ctx),
+            draft: self.draft.clone(),
+        }
+    }
+
+    /// Write the remembered state shortly after it changes, once, not on every
+    /// edit of a drag.
+    fn remember(&mut self, ctx: &Context, now: f64) {
+        let current = self.remembered(ctx);
+        if self.saved.as_ref() == Some(&current) {
+            self.dirty_since = None;
+            return;
+        }
+        let since = *self.dirty_since.get_or_insert(now);
+        let wait = SAVE_DELAY.as_secs_f64() - (now - since);
+        if wait > 0.0 {
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+        } else {
+            self.storage.save(&current);
+            self.saved = Some(current);
+            self.dirty_since = None;
+        }
+    }
+
+    /// Notice an Omarchy theme switch within a couple of seconds, focused or not.
+    fn watch_theme(&mut self, ctx: &Context, now: f64) {
+        let Some(dir) = self.theme_dir.clone() else {
+            return;
+        };
+        if now >= self.next_theme_check {
+            self.next_theme_check = now + THEME_CHECK.as_secs_f64();
+            let stamp = omarchy::generation_of(&dir);
+            if stamp != self.theme_stamp {
+                self.theme_stamp = stamp;
+                self.omarchy = omarchy::load_from(&dir);
+                self.omarchy_name = omarchy::name_from(&dir);
+            }
+        }
+        ctx.request_repaint_after(Duration::from_secs_f64(
+            (self.next_theme_check - now).max(0.05),
+        ));
     }
 
     /// The lighting settings being edited.
@@ -344,19 +443,27 @@ impl App {
         ctx.request_repaint_after(STATUS_EVERY);
     }
 
-    /// The first time the daemon reports what the keyboard shows, start from it,
-    /// unless the user has already changed something.
+    /// The first time the daemon reports what the keyboard shows, take it as
+    /// what is applied. With nothing edited, the draft starts from it too. A
+    /// restored draft that already matches it counts as applied; one that
+    /// differs stays a pending change.
     fn adopt(&mut self, status: &StatusWire) {
-        if std::mem::replace(&mut self.adopted, true) || self.pending() || self.in_flight.is_some()
-        {
+        if std::mem::replace(&mut self.adopted, true) || self.in_flight.is_some() {
             return;
         }
-        if let Some(settings) = status
+        let Some(settings) = status
             .last_applied
             .as_ref()
             .and_then(|wire| wire.into_settings().ok())
-        {
+        else {
+            return;
+        };
+        if !self.pending() {
             self.draft.lighting = settings.clone();
+            self.applied.lighting = settings;
+        } else if self.draft.lighting == settings {
+            self.applied = self.draft.clone();
+        } else {
             self.applied.lighting = settings;
         }
     }
@@ -557,12 +664,15 @@ impl eframe::App for App {
         // Pick up an Omarchy theme switch the moment the window regains focus.
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(true));
         if focused && !self.was_focused {
-            self.omarchy = omarchy::load_current();
-            self.omarchy_name = omarchy::current_theme_name();
+            // Look now rather than at the next check.
+            self.next_theme_check = 0.0;
         }
         self.was_focused = focused;
+        let now = ctx.input(|input| input.time);
+        self.watch_theme(&ctx, now);
         self.refresh_theme(&ctx);
         self.poll_service(&ctx);
+        self.remember(&ctx, now);
 
         if ctx.input_mut(|input| input.consume_shortcut(&APPLY)) {
             self.apply_lighting();

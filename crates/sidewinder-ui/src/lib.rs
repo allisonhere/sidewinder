@@ -6,6 +6,7 @@ pub mod model;
 pub mod preview;
 pub mod screens;
 pub mod service;
+pub mod state;
 pub mod theme;
 pub mod widgets;
 

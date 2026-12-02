@@ -3052,6 +3052,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "serde",
+ "serde_json",
  "sidewinder-backend",
  "sidewinder-core",
  "sidewinder-devices",
