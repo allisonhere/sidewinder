@@ -10,7 +10,7 @@ pub const VERSION: u32 = 1;
 
 /// Longest request or response line, in bytes. A longer line is a protocol
 /// error, so one bad peer cannot make the daemon buffer without limit.
-pub const MAX_LINE: usize = 256 * 1024;
+pub const MAX_LINE: usize = 1024 * 1024;
 
 /// Where the daemon listens: `$XDG_RUNTIME_DIR/sidewinder.sock`, falling back to
 /// `/tmp/sidewinder-<uid>.sock` (the real user id) when there is no runtime directory.

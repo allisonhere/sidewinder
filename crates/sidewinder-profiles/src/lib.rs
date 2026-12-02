@@ -11,6 +11,6 @@ mod collection;
 mod legacy;
 mod store;
 
-pub use collection::{Collection, Profile};
+pub use collection::{Collection, MAX_PROFILES, Profile};
 pub use legacy::{import_legacy, legacy_path};
 pub use store::{Store, StoreError};

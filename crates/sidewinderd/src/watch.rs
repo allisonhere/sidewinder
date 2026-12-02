@@ -10,7 +10,9 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -155,12 +157,15 @@ impl Settle {
     }
 }
 
-/// Runs the sources and calls back once an event has settled. Dropping it
-/// stops the commands.
+/// Runs the sources and calls back once an event has settled. A source that
+/// ends (a restarted D-Bus, a crashed `udevadm`) is started again after
+/// `respawn`, so events do not stop silently. Dropping the watcher stops the
+/// commands.
 pub struct Watcher {
-    children: Vec<Child>,
-    stop: Sender<Message>,
-    thread: Option<JoinHandle<()>>,
+    stop: Arc<AtomicBool>,
+    children: Vec<Arc<Mutex<Option<Child>>>>,
+    events: Sender<Message>,
+    threads: Vec<JoinHandle<()>>,
 }
 
 enum Message {
@@ -169,39 +174,34 @@ enum Message {
 }
 
 impl Watcher {
-    /// Start watching. A source that cannot start is reported and skipped:
-    /// the daemon still works without a watcher, it just reacts to fewer events.
+    /// Start watching. A source that cannot start is reported and tried again
+    /// later: the daemon still works without a watcher, it just reacts to fewer
+    /// events.
     pub fn start(
         sources: &[Source],
         quiet: Duration,
         min_gap: Duration,
+        respawn: Duration,
         on_settled: impl Fn(&str) + Send + 'static,
     ) -> Self {
         let (tx, rx) = mpsc::channel::<Message>();
+        let stop = Arc::new(AtomicBool::new(false));
         let mut children = Vec::new();
+        let mut threads = Vec::new();
         for source in sources {
-            let spawned = Command::new(&source.program)
-                .args(&source.args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn();
-            match spawned {
-                Ok(mut child) => {
-                    if let Some(out) = child.stdout.take() {
-                        let tx = tx.clone();
-                        let kind = source.kind;
-                        thread::spawn(move || read_events(out, kind, &tx));
+            let slot: Arc<Mutex<Option<Child>>> = Arc::default();
+            children.push(Arc::clone(&slot));
+            let (source, tx, stop) = (source.clone(), tx.clone(), Arc::clone(&stop));
+            threads.push(thread::spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    run_source(&source, &slot, &tx);
+                    if !sleep_unless(&stop, respawn) {
+                        return;
                     }
-                    children.push(child);
                 }
-                Err(e) => eprintln!(
-                    "sidewinderd: cannot watch with {}: {e}; some events will be missed",
-                    source.program
-                ),
-            }
+            }));
         }
-        let thread = thread::spawn(move || {
+        threads.push(thread::spawn(move || {
             let mut settle = Settle::new(quiet, min_gap);
             loop {
                 let wait = settle.due().map_or(Duration::from_secs(3600), |due| {
@@ -217,27 +217,82 @@ impl Watcher {
                     }
                 }
             }
-        });
+        }));
         Self {
+            stop,
             children,
-            stop: tx,
-            thread: Some(thread),
+            events: tx,
+            threads,
         }
     }
 }
 
 impl Drop for Watcher {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
         // A send error only means the thread already ended.
-        let _ = self.stop.send(Message::Stop);
-        for child in &mut self.children {
-            let _ = child.kill();
-            let _ = child.wait();
+        let _ = self.events.send(Message::Stop);
+        for slot in &self.children {
+            if let Some(mut child) = lock(slot).take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
-        if let Some(thread) = self.thread.take() {
+        for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
     }
+}
+
+/// Run one source until its output ends.
+fn run_source(source: &Source, slot: &Mutex<Option<Child>>, tx: &Sender<Message>) {
+    let spawned = Command::new(&source.program)
+        .args(&source.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!(
+                "sidewinderd: cannot watch with {}: {e}; some events will be missed",
+                source.program
+            );
+            return;
+        }
+    };
+    let Some(out) = child.stdout.take() else {
+        return;
+    };
+    *lock(slot) = Some(child);
+    read_events(out, source.kind, tx);
+    // The source ended on its own, or Drop already took and killed it.
+    if let Some(mut child) = lock(slot).take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// Sleep for `duration` in short slices. False if `stop` was set meanwhile.
+fn sleep_unless(stop: &AtomicBool, duration: Duration) -> bool {
+    let end = Instant::now() + duration;
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return false;
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        thread::sleep(left.min(Duration::from_millis(25)));
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn read_events(out: impl std::io::Read, kind: Kind, tx: &Sender<Message>) {
@@ -365,6 +420,7 @@ mod tests {
             &sources,
             Duration::from_millis(100),
             Duration::from_secs(60),
+            Duration::from_secs(60),
             move |why| sink.lock().unwrap().push(why.to_owned()),
         );
         let start = Instant::now();
@@ -379,5 +435,44 @@ mod tests {
             "the two events were one burst"
         );
         drop(watcher);
+    }
+
+    #[test]
+    fn a_source_that_ends_is_started_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        // Prints one event and exits, like a watcher whose bus restarted.
+        let script = format!(
+            "echo x >> {}; printf 'ACTION=add\\nSUBSYSTEM=usb\\nID_VENDOR_ID=1532\\nID_MODEL_ID=02b3\\n\\n'",
+            runs.display()
+        );
+        let sources = [Source {
+            program: "sh".to_owned(),
+            args: vec!["-c".to_owned(), script],
+            kind: Kind::Udev,
+        }];
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let watcher = Watcher::start(
+            &sources,
+            Duration::from_millis(20),
+            Duration::ZERO,
+            Duration::from_millis(30),
+            move |why| sink.lock().unwrap().push(why.to_owned()),
+        );
+        let start = Instant::now();
+        while std::fs::read_to_string(&runs).map_or(0, |t| t.lines().count()) < 3 {
+            assert!(start.elapsed() < Duration::from_secs(5), "never restarted");
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(watcher);
+        assert!(seen.lock().unwrap().len() >= 2, "events kept arriving");
+        let after = std::fs::read_to_string(&runs).unwrap().lines().count();
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            std::fs::read_to_string(&runs).unwrap().lines().count(),
+            after,
+            "no restarts after the watcher is dropped"
+        );
     }
 }

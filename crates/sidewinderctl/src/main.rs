@@ -54,6 +54,14 @@ enum Command {
         /// Direction: left or right.
         #[arg(long)]
         direction: Option<String>,
+        /// Paint one key, for the `direct` effect: ROW,COL=HEX (repeatable),
+        /// for example `--key 2,5=ff0000`.
+        #[arg(long = "key", value_name = "ROW,COL=HEX")]
+        keys: Vec<String>,
+        /// Set one underglow LED: SIDE:INDEX=HEX (repeatable), for example
+        /// `--underglow right:3=00ff00`.
+        #[arg(long = "underglow", value_name = "SIDE:INDEX=HEX")]
+        underglow: Vec<String>,
     },
 }
 
@@ -71,6 +79,8 @@ fn main() -> ExitCode {
             colour2,
             speed,
             direction,
+            keys,
+            underglow,
         } => {
             let mut params = std::collections::BTreeMap::new();
             let mut put = |id: &str, value: Value| {
@@ -88,13 +98,30 @@ fn main() -> ExitCode {
             if let Some(d) = direction {
                 put("direction", json!(d));
             }
+            let mut overrides = OverridesWire::default();
+            for (list, target) in [
+                (&keys, &mut overrides.keys),
+                (&underglow, &mut overrides.underglow),
+            ] {
+                for item in list {
+                    match split_paint(item) {
+                        Ok((place, colour)) => {
+                            target.insert(place, colour);
+                        }
+                        Err(why) => {
+                            eprintln!("sidewinderctl: {why}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                }
+            }
             Request::Apply {
                 settings: SettingsWire {
                     effect,
                     brightness,
                     params,
                 },
-                overrides: OverridesWire::default(),
+                overrides,
             }
         }
     };
@@ -119,6 +146,17 @@ fn main() -> ExitCode {
         Response::Error { .. } => ExitCode::FAILURE,
         _ => ExitCode::SUCCESS,
     }
+}
+
+/// Split `2,5=ff0000` into the place and its colour.
+fn split_paint(item: &str) -> Result<(String, sidewinder_core::Rgb), String> {
+    let (place, hex) = item
+        .split_once('=')
+        .ok_or_else(|| format!("`{item}` should look like PLACE=HEX"))?;
+    let colour = normalise_hex(hex)
+        .parse()
+        .map_err(|e| format!("`{hex}` is not a colour: {e}"))?;
+    Ok((place.to_owned(), colour))
 }
 
 /// Accept `00aaff` as well as `#00aaff`.

@@ -6,6 +6,10 @@ use sidewinder_ipc::{OverridesWire, ProfileWire, SettingsWire};
 use crate::store::StoreError;
 
 /// The longest profile name, in characters.
+/// The most profiles kept. With painted keys they must all fit one reply of the
+/// protocol ([`sidewinder_ipc::MAX_LINE`]).
+pub const MAX_PROFILES: usize = 100;
+
 const MAX_NAME_CHARS: usize = 40;
 
 /// One saved look: an effect with its settings, plus painted keys and
@@ -139,7 +143,8 @@ impl Collection {
     /// # Errors
     /// [`StoreError::Invalid`] for an empty or over-long name, a name used by
     /// another profile (ignoring case), an id that is empty or has characters
-    /// other than `a-z`, `0-9` and `-`, or settings that break the safety rules.
+    /// other than `a-z`, `0-9` and `-`, settings that break the safety rules, or
+    /// a new profile when [`MAX_PROFILES`] are kept already.
     pub fn upsert(&mut self, mut profile: Profile) -> Result<(), StoreError> {
         let name = profile.name.trim();
         if name.is_empty() {
@@ -170,9 +175,14 @@ impl Collection {
         }
         profile.name = name.to_owned();
         profile.settings = canonical(profile.settings);
-        match self.profiles.iter_mut().find(|p| p.id == profile.id) {
-            Some(slot) => *slot = profile,
-            None => self.profiles.push(profile),
+        if let Some(slot) = self.profiles.iter_mut().find(|p| p.id == profile.id) {
+            *slot = profile;
+        } else if self.profiles.len() >= MAX_PROFILES {
+            return Err(StoreError::Invalid(format!(
+                "You can keep up to {MAX_PROFILES} profiles. Delete one first."
+            )));
+        } else {
+            self.profiles.push(profile);
         }
         Ok(())
     }
@@ -288,6 +298,21 @@ mod tests {
             Err(StoreError::Invalid(why)) => why,
             other => panic!("expected Invalid, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_collection_stops_growing_at_the_cap_but_existing_profiles_can_still_change() {
+        let mut c = Collection::seeded();
+        for n in 0..(MAX_PROFILES - c.profiles.len()) {
+            c.upsert(profile(&format!("p{n}"), &format!("Profile {n}")))
+                .unwrap();
+        }
+        assert_eq!(c.profiles.len(), MAX_PROFILES);
+        let why = invalid(c.upsert(profile("one-more", "One more")));
+        assert!(why.contains("100"), "{why}");
+        assert_eq!(c.profiles.len(), MAX_PROFILES);
+        c.upsert(profile("p0", "Renamed")).unwrap();
+        assert_eq!(c.find("p0").unwrap().name, "Renamed");
     }
 
     #[test]

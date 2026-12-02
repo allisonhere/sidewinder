@@ -2,6 +2,8 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sidewinder_ipc::ProfileWire;
@@ -46,6 +48,9 @@ struct FileWire {
 #[derive(Debug, Clone)]
 pub struct Store {
     path: PathBuf,
+    /// The last load skipped a profile it could not read. The next save keeps
+    /// the file as it was before overwriting it.
+    lossy: Arc<AtomicBool>,
 }
 
 /// `<config home>/<app>/profiles.json`, where the config home is
@@ -61,7 +66,10 @@ pub(crate) fn config_file(xdg_config_home: Option<&str>, home: Option<&str>, app
 impl Store {
     /// A store backed by the file at `path`. Nothing is read or created yet.
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            lossy: Arc::default(),
+        }
     }
 
     /// `$XDG_CONFIG_HOME/sidewinder/profiles.json`, else
@@ -83,7 +91,8 @@ impl Store {
 
     /// Read the collection. A missing file gives [`Collection::seeded`] and
     /// writes nothing. Profiles are sanitised (see [`Collection`]); a profile
-    /// whose effect or parameters cannot be read is skipped.
+    /// whose effect or parameters cannot be read is skipped, and the next
+    /// [`save`](Self::save) first copies the file to `<name>.unreadable-<time>.bak`.
     ///
     /// # Errors
     /// [`StoreError::Corrupt`] if the file is empty, is not valid JSON of the
@@ -110,7 +119,8 @@ impl Store {
             None => return Err(corrupt("no version".into())),
         }
         let file: FileWire = serde_json::from_value(json).map_err(|e| corrupt(e.to_string()))?;
-        let profiles = file
+        let total = file.profiles.len();
+        let profiles: Vec<Profile> = file
             .profiles
             .into_iter()
             .filter_map(|wire| {
@@ -122,6 +132,7 @@ impl Store {
                 })
             })
             .collect();
+        self.lossy.store(profiles.len() < total, Ordering::Release);
         Collection::tidy(profiles, file.active)
     }
 
@@ -144,6 +155,18 @@ impl Store {
         let dir = self.path.parent().filter(|d| !d.as_os_str().is_empty());
         if let Some(dir) = dir {
             fs::create_dir_all(dir).map_err(|e| io_error("create", dir, &e))?;
+        }
+        if self.lossy.load(Ordering::Acquire) && self.path.exists() {
+            // The file holds a profile this version could not read. Saving would
+            // drop it for good, so keep the file as it is first.
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let mut kept = self.path.file_name().unwrap_or_default().to_os_string();
+            kept.push(format!(".unreadable-{stamp}.bak"));
+            let kept = self.path.with_file_name(kept);
+            fs::copy(&self.path, &kept).map_err(|e| io_error("back up", &kept, &e))?;
+            self.lossy.store(false, Ordering::Release);
         }
         let mut name = self.path.file_name().unwrap_or_default().to_os_string();
         name.push(format!(".tmp-{}", std::process::id()));
@@ -344,5 +367,44 @@ mod tests {
             config_file(None, Some("/h"), "razer-keyboard-ui"),
             PathBuf::from("/h/.config/razer-keyboard-ui/profiles.json")
         );
+    }
+
+    #[test]
+    fn saving_after_a_load_that_skipped_a_profile_keeps_the_original_file_once() {
+        let (dir, store) = store();
+        let nested = dir.path().join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let text = r#"{"version":1,"active":null,"profiles":[
+            {"id":"ok","name":"Ok","settings":{"effect":"static","brightness":60}},
+            {"id":"future","name":"Future","settings":{"effect":"hologram","brightness":60}}]}"#;
+        fs::write(store.path(), text).unwrap();
+
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.profiles.len(), 1, "the unreadable one is skipped");
+        store.save(&loaded).unwrap();
+        store.save(&loaded).unwrap();
+
+        let backups: Vec<_> = fs::read_dir(&nested)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".unreadable-"))
+            .collect();
+        assert_eq!(backups.len(), 1, "one backup, however often it is saved");
+        assert_eq!(fs::read_to_string(backups[0].path()).unwrap(), text);
+        assert!(
+            !fs::read_to_string(store.path())
+                .unwrap()
+                .contains("hologram")
+        );
+    }
+
+    #[test]
+    fn a_clean_load_makes_no_backup() {
+        let (dir, store) = store();
+        store.save(&Collection::seeded()).unwrap();
+        let loaded = store.load().unwrap();
+        store.save(&loaded).unwrap();
+        let count = fs::read_dir(dir.path().join("nested")).unwrap().count();
+        assert_eq!(count, 1, "only profiles.json");
     }
 }

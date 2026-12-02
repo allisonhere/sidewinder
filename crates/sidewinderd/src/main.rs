@@ -120,6 +120,7 @@ fn run(args: Args) -> Result<(), String> {
             &Source::system(),
             Duration::from_secs(5),
             Duration::from_secs(60),
+            Duration::from_secs(10),
             move |why| daemon.recover(why),
         )
     });
