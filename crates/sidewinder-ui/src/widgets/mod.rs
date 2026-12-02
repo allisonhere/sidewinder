@@ -22,7 +22,7 @@ pub use keyboard::{
     keyboard_canvas, keyboard_preview,
 };
 pub use list_row::{LIST_ROW_HEIGHT, list_row, status_tag};
-pub use nav::nav_item;
+pub use nav::{nav_item, settings_button};
 pub use segmented::segmented;
 pub use slider::slider;
 

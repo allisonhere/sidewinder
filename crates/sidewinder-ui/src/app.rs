@@ -517,15 +517,17 @@ impl App {
             ui.add_space(space::SM);
             self.appearance_menu(ui);
             ui.add_space(space::SM);
-            Frame::NONE
-                .inner_margin(Margin::symmetric(space::SM as i8, 0))
-                .show(ui, |ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), LOGO_SIZE),
+                Layout::top_down(Align::Center),
+                |ui| {
                     ui.add(
                         egui::Image::new(&self.logo)
                             .fit_to_exact_size(egui::Vec2::splat(LOGO_SIZE))
                             .alt_text("Sidewinder logo"),
                     );
-                });
+                },
+            );
         });
     }
 
